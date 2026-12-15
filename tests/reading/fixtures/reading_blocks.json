@@ -1,0 +1,31 @@
+[
+  {
+    "id": "p2-b1", "paper_id": "arxiv:2310.06625", "page": 2,
+    "bbox": [52.0, 69.5, 510.0, 190.0], "kind": "figure",
+    "img": "data/papers/arxiv-2310.06625/img/p2-b1.png",
+    "en": "Figure 1. Two views of the input series.", "zh": "图 1 展示输入序列的两种视角。", "notes": []
+  },
+  {
+    "id": "p1-b10", "paper_id": "arxiv:2310.06625", "page": 1,
+    "bbox": [52.0, 560.0, 508.0, 604.5], "kind": "text",
+    "img": "data/papers/arxiv-2310.06625/img/p1-b10.png",
+    "en": "We compare the models on multivariate forecasting tasks.", "zh": "", "notes": []
+  },
+  {
+    "id": "p1-b1", "paper_id": "arxiv:2310.06625", "page": 1,
+    "bbox": [52.0, 82.0, 510.0, 119.0], "kind": "title",
+    "img": "data/papers/arxiv-2310.06625/img/p1-b1.png",
+    "en": "iTransformer", "zh": "iTransformer", "notes": []
+  },
+  {
+    "id": "p1-b9", "paper_id": "arxiv:2310.06625", "page": 1,
+    "bbox": [52.0, 460.5, 508.0, 540.0], "kind": "text",
+    "img": "data/papers/arxiv-2310.06625/img/p1-b9.png",
+    "en": "Each variate is embedded as a token.", "zh": "每个变量嵌入为一个 token。",
+    "notes": [
+      {"type": "key", "title": "一个 token 对应什么？", "body": "一个 token 对应一个变量的历史观测。"},
+      {"type": "insight", "title": "注意力的比较对象", "body": "可对照图示查看变量之间的关系。"},
+      {"type": "doubt", "title": "输入长度", "body": "这一段没有给出回看窗口的长度。"}
+    ]
+  }
+]

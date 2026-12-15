@@ -1,0 +1,406 @@
+"""Persistent PDF originals, rendered pages and jobs for the paper catalog."""
+
+import hashlib
+import json
+import logging
+import re
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock, Thread
+from uuid import uuid4
+
+from backend.shared import jobs
+
+from . import init_catalog as catalog
+from .paper_pdf import MAX_PDF_BYTES, clean_filename, download_pdf as _download_pdf
+from .paper_pdf import has_pdf_header, render_pdf, validate_arxiv_identity
+from .pdf_runtime import PDF_LOCK
+
+
+LOGGER = logging.getLogger(__name__)
+FETCH = "library.fetch_paper"
+IMPORT = "library.import_paper"
+SHA256 = re.compile(r"[a-f0-9]{64}")
+_queue_lock = Lock()
+_workers = set()
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS paper_documents (
+    id TEXT PRIMARY KEY,
+    page_count INTEGER NOT NULL CHECK(page_count > 0)
+);
+CREATE TABLE IF NOT EXISTS paper_fulltext (
+    paper_id TEXT PRIMARY KEY REFERENCES papers(id) ON DELETE CASCADE,
+    document_id TEXT NOT NULL REFERENCES paper_documents(id),
+    source TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS paper_fulltext_document ON paper_fulltext(document_id);
+"""
+
+
+def _connect(db):
+    connection = sqlite3.connect(db)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys=ON")
+    return connection
+
+
+def _storage(db):
+    db = Path(db).resolve()
+    return db.with_name(db.name + ".papers")
+
+
+def _artifact_ready(folder):
+    return (folder / "paper.pdf").is_file() and (folder / "fulltext.json").is_file()
+
+
+def _ready(db, document_id):
+    return _artifact_ready(_storage(db) / document_id)
+
+
+def _document_for_paper(connection, paper_id):
+    return connection.execute("""
+        SELECT d.id, d.page_count, f.source
+        FROM paper_fulltext f JOIN paper_documents d ON d.id=f.document_id
+        WHERE f.paper_id=?
+    """, (paper_id,)).fetchone()
+
+
+def _row_for_paper(db, paper_id):
+    with closing(_connect(db)) as connection:
+        return _document_for_paper(connection, paper_id)
+
+
+def _pdf_url(document_id):
+    return f"/api/library/documents/{document_id}/paper.pdf"
+
+
+def _missing_fulltext():
+    return catalog.CatalogProblem(404, "fulltext_not_found", "这篇论文尚无本地全文，请先获取或上传 PDF。")
+
+
+def _source(kind, filename, url=None, requested_url=None):
+    return {
+        "kind": kind, "filename": filename, "url": url, "requested_url": requested_url,
+        "retrieved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+
+
+def initialize(db):
+    """Initialize document storage and resume jobs that were queued before a restart."""
+    db = Path(db).resolve()
+    with closing(_connect(db)) as connection:
+        connection.executescript(SCHEMA)
+    jobs.initialize(db)
+    with _queue_lock:
+        for kind in (FETCH, IMPORT):
+            if _queued(db, kind):
+                _start_worker(db, kind)
+
+
+def available_paper_ids(db):
+    """Return catalog IDs backed by published originals and page manifests."""
+    with closing(_connect(db)) as connection:
+        records = connection.execute("SELECT paper_id, document_id FROM paper_fulltext").fetchall()
+    return {record["paper_id"] for record in records if _ready(db, record["document_id"])}
+
+
+def has_fulltext(db, paper_id):
+    row = _row_for_paper(db, paper_id)
+    return row is not None and _ready(db, row["id"])
+
+
+def document_file(db, document_id, page=None):
+    """Resolve one published original PDF or one-based WebP page."""
+    if not isinstance(document_id, str) or not SHA256.fullmatch(document_id):
+        raise catalog.CatalogProblem(404, "document_not_found", "找不到这份 PDF 原件。")
+    with closing(_connect(db)) as connection:
+        row = connection.execute("SELECT page_count FROM paper_documents WHERE id=?", (document_id,)).fetchone()
+    if row is None:
+        raise catalog.CatalogProblem(404, "document_not_found", "找不到这份 PDF 原件。")
+    folder = _storage(db) / document_id
+    page_count = row["page_count"]
+    if page is None:
+        path = folder / "paper.pdf"
+        if path.is_file():
+            return path
+        raise catalog.CatalogProblem(404, "document_not_found", "找不到这份 PDF 原件。")
+    if type(page) is int and 1 <= page <= page_count:
+        path = folder / "pages" / f"{page}.webp"
+        if path.is_file():
+            return path
+    raise catalog.CatalogProblem(404, "page_not_found", "找不到这页论文原文。")
+
+
+def source_pdf(db, paper_id):
+    """Resolve the original for a catalog ID without reading the page manifest."""
+    row = _row_for_paper(db, paper_id)
+    if row is None:
+        raise _missing_fulltext()
+    return document_file(db, row["id"])
+
+
+def _manifest_for(db, document_id):
+    path = _storage(db) / document_id / "fulltext.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def fulltext(db, paper_id):
+    paper = catalog.get_paper(db, paper_id)
+    row = _row_for_paper(db, paper_id)
+    if row is None or not _ready(db, row["id"]):
+        raise _missing_fulltext()
+    document_id = row["id"]
+    try:
+        manifest = _manifest_for(db, document_id)
+    except FileNotFoundError as error:
+        raise _missing_fulltext() from error
+    pdf_url = _pdf_url(document_id)
+    page_base = f"/api/library/documents/{document_id}"
+    return {
+        "paper_id": paper_id, "document_id": document_id,
+        "title": paper["title"], "authors": (paper.get("openalex") or {}).get("authors") or manifest["authors"],
+        "venue": paper["venue"], "year": paper["year"], "summary_zh": "",
+        "pdf_url": pdf_url, "pdf_sha256": document_id, "page_count": row["page_count"],
+        "source": json.loads(row["source"]),
+        "sections": [dict(item, source_url=f"{pdf_url}#page={item['page']}") for item in manifest["sections"]],
+        "pages": [dict(page, image_url=f"{page_base}/pages/{page['page']}.webp",
+                       source_url=f"{pdf_url}#page={page['page']}") for page in manifest["pages"]],
+    }
+
+
+def _official_sources(paper):
+    sources = []
+    arxiv_id = paper["arxiv_id"]
+    forum_id = paper["openreview_forum"]
+    if arxiv_id and catalog.ARXIV_ID.fullmatch(arxiv_id):
+        sources.append(("arxiv", f"https://arxiv.org/pdf/{arxiv_id}", arxiv_id.replace("/", "-") + ".pdf"))
+    if forum_id and catalog.OPENREVIEW_ID.fullmatch(forum_id):
+        sources.append(("openreview", f"https://openreview.net/pdf?id={forum_id}", forum_id + ".pdf"))
+    return sources
+
+
+def _active_task(db, kind, paper_id, document_id=None):
+    with closing(_connect(db)) as connection:
+        candidates = connection.execute("""
+            SELECT id, payload FROM job_tasks WHERE kind=? AND status IN ('queued','running') ORDER BY rowid
+        """, (kind,)).fetchall()
+    for candidate in candidates:
+        payload = json.loads(candidate["payload"])
+        if payload["paper_id"] == paper_id and payload.get("document_id") == document_id:
+            task = jobs.get_task(db, candidate["id"])
+            if task and task["status"] not in jobs.TERMINAL:
+                return task
+    return None
+
+
+def enqueue_fetch(db, paper_id):
+    db = Path(db).resolve()
+    paper = catalog.get_paper(db, paper_id)
+    if not has_fulltext(db, paper_id) and not _official_sources(paper):
+        raise catalog.CatalogProblem(422, "pdf_source_unknown", "该论文没有已登记的 arXiv 或 OpenReview 来源，请上传 PDF。")
+    with _queue_lock:
+        task = _active_task(db, FETCH, paper_id) or jobs.enqueue(db, FETCH, {"paper_id": paper_id})
+        _start_worker(db, FETCH)
+        return task
+
+
+def enqueue_import(db, data, *, filename, paper_id=None):
+    db = Path(db).resolve()
+    if not 0 < len(data) <= MAX_PDF_BYTES:
+        raise catalog.CatalogProblem(413, "pdf_size", "PDF 文件为空或超过 50 MiB 上限。")
+    if not has_pdf_header(data):
+        raise catalog.CatalogProblem(415, "invalid_pdf", "请选择有效的 PDF 文件。")
+    document_id = hashlib.sha256(data).hexdigest()
+    if paper_id is not None:
+        catalog.get_paper(db, paper_id)
+    payload = {"paper_id": paper_id, "document_id": document_id, "filename": clean_filename(filename)}
+    with _queue_lock:
+        task = _active_task(db, IMPORT, paper_id, document_id)
+        if task is None:
+            incoming = None
+            try:
+                if not _ready(db, document_id):
+                    inbox = _storage(db) / ".incoming"
+                    inbox.mkdir(parents=True, exist_ok=True)
+                    incoming = inbox / (uuid4().hex + ".pdf")
+                    incoming.write_bytes(data)
+                    payload["incoming"] = incoming.name
+                task = jobs.enqueue(db, IMPORT, payload)
+            except Exception:
+                if incoming is not None:
+                    incoming.unlink(missing_ok=True)
+                raise
+        _start_worker(db, IMPORT)
+        return task
+
+
+def _queued(db, kind):
+    with closing(_connect(db)) as connection:
+        return connection.execute("""
+            SELECT 1 FROM job_tasks WHERE status='queued' AND kind=? LIMIT 1
+        """, (kind,)).fetchone() is not None
+
+
+def _start_worker(db, kind):
+    key = (db, kind)
+    if key not in _workers:
+        _workers.add(key)
+        Thread(target=_drain, args=key, name=kind, daemon=True).start()
+
+
+def _drain(db, kind):
+    key = (db, kind)
+    handler = _fetch if kind == FETCH else _import
+    handlers = {kind: lambda payload, report: handler(db, payload, report)}
+    try:
+        while db.is_file():
+            if jobs.work_one(db, handlers) is not None:
+                continue
+            with _queue_lock:
+                if not _queued(db, kind):
+                    _workers.discard(key)
+                    return
+    except Exception:
+        LOGGER.exception("PDF queue could not be processed")
+    with _queue_lock:
+        _workers.discard(key)
+
+
+def _result(paper_id, document_id, page_count, *, cached):
+    return {
+        "paper_id": paper_id, "document_id": document_id, "page_count": page_count,
+        "pdf_url": _pdf_url(document_id), "cached": cached,
+    }
+
+
+def _current(db, paper_id, document_id=None):
+    row = _row_for_paper(db, paper_id)
+    if row and (document_id is None or row["id"] == document_id) and _ready(db, row["id"]):
+        return _result(paper_id, row["id"], row["page_count"], cached=True)
+    return None
+
+
+def _fetch(db, payload, report):
+    paper_id = payload["paper_id"]
+    current = _current(db, paper_id)
+    if current is not None:
+        report(95, "已找到本地原件。")
+        return current
+    paper = catalog.get_paper(db, paper_id)
+    errors = []
+    for kind, url, fallback_filename in _official_sources(paper):
+        label = "arXiv" if kind == "arxiv" else "OpenReview"
+        report(10, f"正在获取 {label} 原始 PDF。")
+        try:
+            data, final_url, filename = _download_pdf(url)
+        except catalog.CatalogProblem as error:
+            errors.append(f"{label}：{error}")
+            current = _current(db, paper_id)
+            if current is not None:
+                return current
+            continue
+        current = _current(db, paper_id)
+        if current is not None:
+            return current
+        source = _source(kind, filename or fallback_filename, final_url, url)
+        document_id = hashlib.sha256(data).hexdigest()
+        return _attach(db, paper_id, document_id, data, source, report)
+    detail = " ".join(errors) or "未登记可用的官方 PDF 来源。"
+    raise catalog.CatalogProblem(502, "pdf_unavailable", detail + " 可下载原件后手动上传 PDF。")
+
+
+def _import(db, payload, report):
+    paper_id = payload["paper_id"]
+    document_id = payload["document_id"]
+    incoming = _storage(db) / ".incoming" / payload["incoming"] if "incoming" in payload else None
+    try:
+        current = _current(db, paper_id, document_id) if paper_id is not None else None
+        if current is not None:
+            report(95, "已找到相同的本地原件。")
+            return current
+        data = None
+        if not _ready(db, document_id):
+            if incoming is None or not incoming.is_file():
+                raise catalog.CatalogProblem(404, "upload_missing", "上传的原件已丢失，请重新上传。")
+            data = incoming.read_bytes()
+            if hashlib.sha256(data).hexdigest() != document_id:
+                raise catalog.CatalogProblem(422, "upload_changed", "上传的原件已变更，请重新上传。")
+        return _attach(db, paper_id, document_id, data, _source("upload", payload["filename"]), report)
+    finally:
+        if incoming is not None:
+            incoming.unlink(missing_ok=True)
+
+
+def _render_and_publish(db, document_id, data, report, *, expected_arxiv_id=None):
+    target = _storage(db) / document_id
+    target.parent.mkdir(parents=True, exist_ok=True)
+    report(30, "正在解析正文和目录。")
+    with PDF_LOCK:
+        if _artifact_ready(target):
+            return _manifest_for(db, document_id), True
+        with TemporaryDirectory(dir=target.parent) as directory:
+            staging = Path(directory) / "assets"
+            pages = staging / "pages"
+            pages.mkdir(parents=True)
+            source = staging / "paper.pdf"
+            source.write_bytes(data)
+            manifest = render_pdf(source, pages, report, expected_arxiv_id=expected_arxiv_id)
+            (staging / "fulltext.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            try:
+                staging.rename(target)
+            except OSError:
+                if not _artifact_ready(target):
+                    raise
+                return _manifest_for(db, document_id), True
+    return manifest, False
+
+
+def _attach(db, paper_id, document_id, data, source, report):
+    cached = _ready(db, document_id)
+    if cached:
+        manifest = _manifest_for(db, document_id)
+    else:
+        expected_id = catalog.get_paper(db, paper_id)["arxiv_id"] if paper_id is not None else None
+        manifest, cached = _render_and_publish(db, document_id, data, report, expected_arxiv_id=expected_id)
+    detected_id = manifest["arxiv_id"]
+    report(95, "正在更新论文目录。")
+    with closing(_connect(db)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if source["kind"] != "upload":
+            existing = _document_for_paper(connection, paper_id)
+            if existing and _ready(db, existing["id"]):
+                return _result(paper_id, existing["id"], existing["page_count"], cached=True)
+        if paper_id is None:
+            existing = connection.execute("""
+                SELECT p.id FROM paper_fulltext f JOIN papers p ON p.id=f.paper_id
+                WHERE f.document_id=? ORDER BY p.id LIKE 'local:%', p.id LIMIT 1
+            """, (document_id,)).fetchone()
+            if existing is not None:
+                return _result(existing["id"], document_id, manifest["page_count"], cached=True)
+            match = connection.execute("""
+                SELECT id FROM papers WHERE arxiv_id=?
+                ORDER BY id LIKE 'local:%', id LIMIT 1
+            """, (detected_id,)).fetchone()
+            paper_id = match["id"] if match is not None else "local:" + document_id
+        paper = connection.execute("SELECT arxiv_id FROM papers WHERE id=?", (paper_id,)).fetchone()
+        if paper is None and paper_id == "local:" + document_id:
+            short_name = Path(source["filename"]).stem.strip() or "上传论文"
+            connection.execute("""
+                INSERT INTO papers (id, short_name, title, arxiv_id, year, venue, status, is_classic)
+                VALUES (?, ?, ?, ?, 0, '本地上传', 'to_read', 0)
+            """, (paper_id, short_name, manifest["title"] or short_name, detected_id))
+        elif paper is None:
+            raise catalog.CatalogProblem(404, "paper_not_found", "论文不存在。")
+        else:
+            validate_arxiv_identity(paper["arxiv_id"], detected_id)
+        connection.execute("INSERT OR IGNORE INTO paper_documents(id,page_count) VALUES (?,?)",
+                           (document_id, manifest["page_count"]))
+        connection.execute("""
+            INSERT INTO paper_fulltext(paper_id,document_id,source) VALUES (?,?,?)
+            ON CONFLICT(paper_id) DO UPDATE SET document_id=excluded.document_id, source=excluded.source
+        """, (paper_id, document_id, json.dumps(source, ensure_ascii=False)))
+    return _result(paper_id, document_id, manifest["page_count"], cached=cached)

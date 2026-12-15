@@ -1,0 +1,19 @@
+.masthead .profile-label { margin-right:auto; color:var(--muted); max-width:22ch; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:15px }
+#profile { max-width:860px; margin:auto; padding-bottom:54px }
+#profile h1 { text-align:left; font-size:34px; letter-spacing:.04em }
+#profile h1::after { display:none }
+#profile .profile-intro { margin:10px 0 26px; font-size:17px }
+#profile form section { border-top:1px solid var(--control); padding:24px 0 32px; display:grid; grid-template-columns: minmax(140px,1fr) 3fr; gap:18px }
+#profile h2 { font-size:21px; margin:0 }
+#profile label { display:grid; gap:6px; margin-bottom:14px; font-size:16px }
+#profile :is(input,textarea) { width:100%; min-width:0; padding:9px 12px; font:inherit; line-height:1.6; background:var(--paper-surface); color:var(--text); border:1px solid var(--paper-border); border-radius:6px }
+#profile textarea { resize:vertical }
+#profile p { font-size:15px; color:var(--muted); margin-top:8px }
+#profile fieldset { margin:0 0 18px; padding:12px; border:1px solid var(--rule); min-width:0 }
+#profile footer { display:flex; gap:12px; flex-wrap:wrap; align-items:center; padding-block:18px; border-top:1px solid var(--control); font-size:16px }
+#profile-status { color:var(--accent) }
+@media(max-width:700px) {
+  #profile form section { display:block }
+  #profile h2 { margin-bottom:14px }
+  .masthead .profile-label { display:none }
+}

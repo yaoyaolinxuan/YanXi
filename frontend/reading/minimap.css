@@ -1,0 +1,79 @@
+/* 侧栏优先使用正文外的页边，收起或打开问答时恢复原有的阅读宽度。 */
+#reader.qa-open #pdf-map { display: none; }
+#pdf-map {
+  position: sticky; top: 12px; z-index: 1; min-width: 0;
+  display: flex; flex-direction: column; height: calc(100dvh - 108px);
+  color: var(--muted); font-variant-numeric: lining-nums tabular-nums;
+}
+#map-toggle {
+  flex: none; display: flex; align-items: center; gap: 8px; padding: 0 6px;
+  color: var(--text); font-size: 15px; text-decoration: none;
+}
+#map-toggle svg { margin-inline-start: auto; color: var(--muted); }
+#map-toggle:hover, #map-toggle:hover svg { color: var(--accent); }
+#map-count { color: var(--accent); font: 14px/1.5 var(--serif); font-variant-numeric: lining-nums tabular-nums; }
+#map-pages {
+  position: relative; overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none;
+  scrollbar-width: thin; scrollbar-color: var(--rule) transparent;
+  padding: 5px 7px; border-block: var(--hairline);
+}
+.map-page {
+  position: relative; display: block; padding: 0; width: 100%; margin: 5px 0 28px;
+  min-height: 0; background: var(--paper-surface); color: var(--muted);
+  box-shadow: 0 0 0 1px var(--rule); opacity: .62; border-radius: 2px;
+}
+.map-page::after {
+  content: attr(data-page); position: absolute; top: 100%; left: 0; width: 100%;
+  font: 13px/24px var(--serif-en); font-variant-numeric: lining-nums tabular-nums;
+}
+.map-page:is([aria-current], :hover, :focus-visible) { opacity: 1; }
+.map-page[aria-current] { box-shadow: 0 0 0 1.5px var(--accent); color: var(--accent); }
+.map-page[aria-current]::after { font-weight: 700; }
+.map-page img, #map-preview img {
+  width: 100%; height: auto; display: block; border-radius: inherit; pointer-events: none;
+}
+:root:not([data-theme="night"]) #pdf-map img { mix-blend-mode: multiply; }
+[data-theme="night"] #pdf-map img { filter: brightness(.76) sepia(.15); }
+.map-mark {
+  position: absolute; pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 23%, transparent);
+  outline: 1.5px solid var(--accent); border-radius: 1px;
+}
+#map-preview {
+  position: absolute; right: calc(100% + 16px); top: 50%; transform: translateY(-50%);
+  pointer-events: none; background: var(--paper-surface); border-radius: 3px;
+  box-shadow: 0 5px 24px #0002, 0 0 0 1px var(--control);
+}
+#map-preview img { width: auto; max-width: min(36vw, 390px); max-height: calc(100dvh - 120px); }
+@media (min-width: 981px) {
+  main.shell:has(#reader:not(.qa-open) #pdf-map:not([hidden]) #map-pages:not([hidden])) {
+    max-width: calc(var(--frame) + var(--note) + var(--gutter) + 180px);
+  }
+  #reader:not(.qa-open) .reading-layout:has(#pdf-map:not([hidden]) #map-pages:not([hidden])) {
+    grid-template-columns: clamp(180px, 17cqi, var(--note)) minmax(0, 1fr) clamp(124px, 10.6cqi, 148px);
+    gap: clamp(20px, 3cqi, 40px);
+  }
+}
+#pdf-map:has(#map-pages[hidden]) {
+  position: fixed; inset: auto 20px 74px auto; height: auto;
+  border: 1px solid var(--rule); background: var(--paper-surface); border-radius: 24px;
+}
+#map-toggle[aria-expanded="false"] { padding: 0 14px; font-size: 14px; }
+#map-toggle[aria-expanded="false"] svg { transform: scaleX(-1); }
+@media (max-width: 980px) {
+  #reader:not(.qa-open):has(#pdf-map:not([hidden]))::after {
+    content: ""; position: fixed; inset: auto 0 0; height: 78px; pointer-events: none;
+    background: linear-gradient(transparent, var(--bg) 20%);
+  }
+  #pdf-map:has(#map-pages:not([hidden])) {
+    position: fixed; inset: auto 12px 74px auto; width: min(184px, 58vw); z-index: 2;
+    padding: 4px 8px 10px; border: 1px solid var(--rule); border-radius: 8px;
+    background: var(--bg); box-shadow: 0 5px 24px #0002;
+  }
+  #map-preview { display: none; }
+  #pdf-map:has(#map-pages[hidden]) { bottom: 20px; right: 134px; }
+}
+@media (max-width: 340px) {
+  #map-toggle[aria-expanded="false"] svg { display: none; }
+  #map-toggle[aria-expanded="false"] { padding-inline: 9px; }
+}

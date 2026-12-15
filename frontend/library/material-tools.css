@@ -1,0 +1,118 @@
+.material-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px 2em;
+  flex-wrap: wrap;
+  margin-top: 18px;
+  font-size: 16px;
+}
+[data-lines="on"] .material-actions { border-block: 1px solid var(--rule); padding-block: 6px; }
+.material-actions button:enabled, .material-section-editor button:enabled {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding-inline: 0;
+  color: var(--text);
+  font-size: inherit;
+  text-decoration: underline 1px;
+  text-underline-offset: 5px;
+}
+.material-actions button.primary:enabled { color: var(--accent); }
+.material-actions button:enabled:hover, .material-section-editor button:enabled:hover { text-decoration-thickness: 2px; }
+.material-actions select, #chart-format, .material-outline-dialog select {
+  width: auto;
+  min-width: 0;
+  font-size: 14px;
+  min-height: 44px;
+}
+.material-feedback, .card-labels [role=status] {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.material-feedback:empty { display: none; }
+.dialog-footer .material-feedback { flex: 1 1 160px; }
+.result .material-note {
+  padding-block: 8px;
+  border-block: 1px solid var(--rule);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+#library-results .result-info img.clip-image {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+}
+[data-lines="on"] #library-results img.clip-image { border: 1px solid var(--rule); }
+.result .material-excerpt {
+  color: var(--text);
+  font: calc(var(--body) * .95)/1.9 var(--kai);
+  margin-inline: 2em;
+  text-indent: 2em;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  max-height: 18em;
+  overflow: auto;
+}
+.result .material-excerpt, .result .material-note { margin-block: 14px; }
+.card-labels > summary, .chart-picker > summary, .material-sections summary {
+  color: var(--text);
+  font-size: 14px;
+  cursor: pointer;
+  width: fit-content;
+}
+.card-labels[open] > *, .chart-picker[open] label { margin-bottom: 10px; }
+.card-labels [role=status] { margin-inline-start: 12px; }
+.chart-picker { border-block: 1px solid var(--rule); padding: 12px 0; }
+.chart-picker[open] > summary { margin-bottom: 14px; }
+.chart-picker select, .chart-fields input:not([type="color"]) { min-width: 0; width: 100%; }
+.chart-picker label { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.chart-picker p:not(:empty) { padding-top: 6px; }
+#preview-state { overflow-wrap: anywhere; }
+
+.material-outline-dialog { width: min(720px, 94vw); overflow-wrap: anywhere; scroll-padding-bottom: 110px; }
+.material-outline-dialog > .actions { border-bottom: 1px solid var(--rule); padding-bottom: 12px; }
+.material-outline-dialog > :is(.field, .hint, .material-sections) { max-width: var(--measure); margin-inline: auto; }
+.material-outline-dialog .field { margin-block: 18px 6px; }
+.material-sections { padding: 0; list-style: none; }
+.material-sections li { padding-block: 14px; border-top: 1px solid var(--rule); }
+.material-sections li[data-level="2"] { margin-left: 20px; }
+.material-sections li[data-level="3"] { margin-left: 40px; }
+.material-section-editor {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  gap: 8px;
+  font-size: 14px;
+}
+.material-section-editor small { color: var(--accent); font-size: 14px; }
+.material-section-editor input { min-width: 0; }
+.material-sections details { margin: 6px 0 0 42px; font-size: 14px; color: var(--muted); }
+.material-sections details p { margin-block: 6px; }
+.material-outline-dialog .dialog-footer {
+  position: sticky;
+  bottom: -24px;
+  background: var(--bg);
+  padding-bottom: 14px;
+}
+@media (max-width: 760px) {
+  .material-outline-dialog .dialog-footer { bottom: -16px; gap: 8px; }
+  .material-section-editor { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 6px; }
+  .material-sections details { margin-left: 38px; }
+  .material-sections li[data-level="2"] { margin-left: 10px; }
+  .material-sections li[data-level="3"] { margin-left: 20px; }
+  #chart-dialog .dialog-footer { gap: 8px; }
+  .material-actions button, .material-section-editor button, .material-sections summary, .card-labels summary, .chart-picker summary {
+    min-height: 44px;
+    align-content: center;
+  }
+}
+@media (max-height: 520px) {
+  .material-outline-dialog .dialog-footer { position: static; }
+}
+@media (max-width: 520px) {
+  .material-outline-dialog { scroll-padding-bottom: 160px; }
+  .material-actions { column-gap: 18px; }
+  .result .material-excerpt { margin-inline: 1em; }
+}

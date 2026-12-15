@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="sepia" data-size="m" data-lines="on">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>研析 · 科研工作台</title>
+<script src="/api/profile.js"></script>
+<link rel="stylesheet" href="/profile.css">
+<script src="/appearance.js"></script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23433422'/%3E%3Cpath d='M5 7Q11 6 15 9V25Q11 22 5 23ZM27 7Q21 6 17 9V25Q21 22 27 23Z' fill='%23f4ecd8'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/reader.css"><link rel="stylesheet" href="/reading-home.css"><link rel="stylesheet" href="/full-reader.css"><link rel="stylesheet" href="/writer.css"><link rel="stylesheet" href="/vector-editor.css"><link rel="stylesheet" href="/components.css"><link rel="stylesheet" href="/deadlines.css">
+<link rel="stylesheet" href="/draft-library.css"><link rel="stylesheet" href="/experiments.css">
+<link rel="stylesheet" href="/material-tools.css"><link rel="stylesheet" href="/bibliography.css">
+<link rel="stylesheet" href="/writing-body.css">
+<link rel="stylesheet" href="/paper-graph.css"><link rel="stylesheet" href="/frontier.css"><link rel="stylesheet" href="/model-settings.css">
+<link rel="stylesheet" href="/reading/research.css"></head>
+<body>
+<header><div class="top">
+<div class="masthead">
+  <a class="brand" href="#source"><span class="mark" aria-hidden="true">研</span>研析</a>
+  <div id="appearance" role="group" aria-label="页面显示设置">
+    <div role="group" aria-label="正文字号">
+      <button type="button" data-font-size="s" aria-label="小号字" title="小号字">小</button>
+      <button type="button" data-font-size="m" aria-label="中号字" title="中号字">中</button>
+      <button type="button" data-font-size="l" aria-label="大号字" title="大号字">大</button>
+    </div>
+    <button type="button" id="toggle-lines" title="切换装饰线条">线条</button>
+    <div role="group" aria-label="页面配色">
+      <button type="button" data-color="sepia" title="米黄" aria-label="米黄"><span data-theme="sepia"></span></button>
+      <button type="button" data-color="paper" title="纸白" aria-label="纸白"><span data-theme="paper"></span></button>
+      <button type="button" data-color="green" title="浅绿" aria-label="浅绿"><span data-theme="green"></span></button>
+      <button type="button" data-color="gray" title="浅灰" aria-label="浅灰"><span data-theme="gray"></span></button>
+      <button type="button" data-color="night" title="夜间" aria-label="夜间"><span data-theme="night"></span></button>
+    </div>
+  </div>
+</div>
+<nav aria-label="工作区"><a href="#frontier">科研前沿</a><a href="#source">阅读工作台</a><a href="#papers">论文库</a><a href="#components">组件库</a><a href="#library">素材库</a><a href="#write">写作台</a><a href="#profile">研究设置</a><a id="settings-link" href="#settings">模型设置</a></nav></div></header>
+<main>
+<p id="startup-error" role="alert" hidden>工作台未能完整加载。请确认本地服务已启动，再试一次。 <button type="button">刷新页面</button></p>
+<section id="source" aria-label="阅读工作台">
+  <div id="reading-modes" class="reading-modes" role="navigation" aria-label="阅读模式" hidden>
+    <a data-mode="reading" href="#source">精读与问答</a><a data-mode="original" href="#source?mode=original">原文与素材</a>
+    <div id="reading-tools" class="reading-tools" role="group" aria-label="原文工具" hidden>
+      <a data-tool="methods">提取方法组件</a><a data-tool="figures">套用此图版式</a>
+      <a data-tool="outline">用这个结构开篇</a><a data-tool="paper_outline">按全文结构建提纲</a>
+    </div>
+  </div>
+  <div id="deep-reader" hidden></div><div id="reading-home"><h1>我的论文</h1></div><div id="paper-reader" hidden></div><div id="registered-block" hidden></div>
+</section>
+<section id="frontier" hidden aria-label="科研前沿"></section>
+<section id="profile" hidden aria-label="研究设置"></section>
+<section id="settings" aria-labelledby="model-settings-heading" hidden>
+  <div class="model-settings-head">
+    <div><h1 id="model-settings-heading">模型设置</h1><p>阅读和写作默认使用同一个 Codex 模型。</p></div>
+    <button type="button" id="models-refresh">刷新</button>
+  </div>
+  <p id="models-loading" role="status">正在读取设置…</p>
+  <form id="model-settings-form" hidden>
+    <div class="model-settings-top">
+      <div class="model-settings-shared">
+        <label for="models-shared">共用模型</label>
+        <div class="model-settings-input"><select id="models-shared" required></select>
+          <button type="button" data-test-model="shared">测试连接</button></div>
+        <div class="model-default"><span>研析默认 <strong id="models-default"></strong></span>
+          <button type="button" id="models-use-default">使用默认</button></div>
+      </div>
+      <aside class="model-settings-runtime" aria-label="本机 Codex 状态"><h2>本机 Codex</h2>
+        <div class="model-runtime-status"><span id="models-installed"></span><span id="models-logged-in"></span></div>
+        <p id="models-login-hint" hidden>可在本机终端运行 <code>codex login</code> 登录。</p>
+        <p>模型调用需要联网。阅读会发送相关论文片段或截图，写作会发送所选文字。</p>
+        <p>测试连接仅发送一条固定短句。</p>
+      </aside>
+    </div>
+    <datalist id="model-choices"></datalist>
+    <div class="model-settings-modules"><h2>各功能使用的模型</h2>
+      <p>留空时跟随共用模型，也可输入单独使用的模型名称。</p>
+      <div id="model-module-rows"></div>
+    </div>
+    <div class="model-settings-footer"><button type="submit" class="primary" id="models-save">保存设置</button>
+      <p id="models-message" role="status"></p></div>
+    <p id="models-test-result" role="status" hidden></p>
+  </form>
+</section>
+<section id="papers" hidden aria-label="论文库">
+<div class="catalog-head"><div class="catalog-filters"><h1>论文库</h1>
+<p class="label">全部论文</p>
+<div class="toolbar paper-tools">
+<label class="field">检索论文<input id="paper-query" type="search" placeholder="论文名、简称或编号"></label>
+<label class="field">阅读状态<select id="paper-status-filter"></select></label>
+<label><input id="paper-classic" type="checkbox"> 只看经典</label></div>
+<div class="catalog-count"><p id="paper-count" role="status"></p><button id="paper-group" hidden></button></div>
+<p class="catalog-tip">从<a href="#frontier">科研前沿</a>加入待读，或在<a href="#source?mode=original">阅读工作台导入 PDF</a>。</p></div>
+<section id="paper-graph" aria-label="论文知识图谱"><div class="pg-loading" role="status">正在整理论文关联…</div></section></div>
+<div id="paper-results"></div></section>
+<section id="components" hidden aria-label="组件库"></section>
+<section id="library" hidden><div class="crumb">工作区 <span>/</span> 素材库</div><h1>素材库</h1>
+<div class="toolbar"><label class="search">查找素材<input id="library-query" type="search" placeholder="输入论文名、图号或关键词"></label></div><div id="library-results" aria-live="polite"></div></section>
+<section id="experiments" aria-label="研究数据" hidden><div id="experiment-results"></div></section>
+<section id="write" aria-label="写作台" hidden>
+ <div id="draft-home">
+   <div class="workspace-title draft-heading"><div><p class="label">草稿库</p><h1>今天我们写什么？</h1></div>
+     <button type="button" class="primary" id="draft-new">＋ 新建论文</button><a class="button" href="#experiments">研究数据</a>
+   </div>
+   <p id="draft-migration" class="hint" role="status" hidden></p>
+   <section id="deadlines" aria-label="DDL 倒计时"></section>
+   <div class="workspace-title draft-filter">
+     <h2>我的论文 <span id="draft-count"></span></h2>
+     <div class="draft-tools">
+       <input id="draft-search" type="search" placeholder="搜索标题、投稿目标或正文摘要" aria-label="搜索草稿">
+       <select id="draft-order" aria-label="草稿排序"><option value="updated">最近编辑</option><option value="created">最近创建</option><option value="name">按标题</option></select>
+     </div>
+   </div>
+   <div id="draft-list" role="region" aria-label="草稿列表" aria-live="polite"></div>
+ </div>
+ <div id="draft-loading" class="empty" role="status" hidden></div>
+ <div id="draft-editor" hidden>
+   <div class="draft-topbar">
+     <div class="draft-tools"><a href="#write" class="draft-back">← 草稿库</a><span id="save-state" role="status" class="hint"></span></div>
+     <div class="draft-tools">
+       <button type="button" id="draft-copy" hidden>复制选段</button>
+       <button type="button" id="draft-ai" hidden>AI 润色</button>
+       <button type="button" id="draft-undo" hidden>撤回</button>
+       <button type="button" id="draft-heading">＋ 章节</button>
+       <button type="button" id="draft-formula">公式</button>
+       <button type="button" id="toggle-drawer" aria-controls="drawer" aria-expanded="false">素材</button>
+       <button type="button" id="toggle-experiments" aria-controls="drawer" aria-expanded="false">数据</button>
+       <button type="button" id="toggle-references" aria-controls="drawer" aria-expanded="false">文献</button>
+       <button type="button" class="primary" id="draft-export">导出</button>
+     </div>
+   </div>
+   <div id="desk" class="desk">
+     <aside class="draft-outline"><h2>文章目录</h2><div id="draft-sections"></div><span id="draft-length"></span></aside>
+     <article class="sheet">
+       <label class="draft-target">投稿目标 <input id="draft-venue" maxlength="100" list="draft-venues" placeholder="暂未选择"></label>
+       <label class="field"><span class="visually-hidden">草稿标题</span><textarea id="draft-title" placeholder="未命名论文" rows="1" maxlength="180"></textarea></label>
+       <div id="blocks"></div>
+     </article>
+     <aside id="drawer" class="drawer" hidden>
+       <div class="actions"><h2 id="drawer-heading">素材库</h2><button id="close-drawer" aria-label="关闭侧栏">收起</button></div>
+       <div id="materials-panel">
+         <label class="search">搜索收藏<input type="search" id="drawer-query" placeholder="输入题名或关键词"></label>
+         <div id="drawer-results" aria-live="polite"></div>
+       </div>
+       <div id="experiments-panel" hidden></div>
+       <div id="references-panel" hidden></div>
+     </aside>
+   </div>
+ </div>
+ <datalist id="draft-venues"></datalist>
+</section>
+</main>
+<dialog id="draft-dialog" aria-labelledby="draft-dialog-title"><div class="actions"><h2 id="draft-dialog-title"></h2><form method="dialog"><button>关闭</button></form></div>
+   <div id="draft-dialog-body"></div><p id="draft-dialog-error" role="alert"></p>
+ </dialog>
+<dialog id="chart-dialog" aria-labelledby="chart-heading">
+ <div class="actions"><div><span class="label">数据图表</span><h2 id="chart-heading">编辑花瓣图</h2></div><button id="cancel-chart">关闭</button></div>
+ <div class="chart-layout"><fieldset class="chart-fields"><legend>数据与图题</legend>
+  <label class="field">图题<input id="chart-title" maxlength="100"></label>
+  <label class="field">数据表（CSV）<textarea id="chart-data" rows="8" spellcheck="false"></textarea></label>
+  <label class="field">从文件导入<input id="csv-file" type="file" accept=".csv,text/csv"></label>
+  <div class="options"><label class="field">组内比较方式<select id="chart-direction"><option value="lower">数值越小，柱越高</option><option value="higher">数值越大，柱越高</option></select></label>
+  <label class="field">首个系列颜色<input id="chart-color" type="color" value="#6956bf"></label></div>
+  <p class="hint">替换数据后按组内名次计算柱长。改画布上的文字只影响显示，修改数值请用 CSV。</p>
+ </fieldset><figure class="chart-preview"><div id="chart-preview"></div><figcaption id="preview-state" aria-live="polite"></figcaption><button id="chart-retry" hidden>重试加载</button></figure></div>
+ <div class="dialog-footer"><button id="download-chart">下载 SVG</button><button class="primary" id="insert-chart">插入草稿</button></div>
+</dialog>
+<script>
+  document.querySelector("#startup-error button").onclick = () => location.reload();
+  window.addEventListener("error", event => {
+    if (event.target instanceof HTMLScriptElement) document.getElementById("startup-error").hidden = false;
+  }, true);
+</script>
+<script type="module" src="/profile.js"></script><script type="module" src="/library.js"></script><script type="module" src="/writer.js"></script>
+<script type="module" src="/workspace.js"></script><script type="module" src="/deadlines.js"></script>
+</body></html>

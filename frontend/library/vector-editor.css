@@ -1,0 +1,21 @@
+.ve-editor {color:var(--text);text-align:left;font-size:14px}
+.ve-toolbar,.ve-properties {display:flex;align-items:end;flex-wrap:wrap;gap:8px}
+.ve-toolbar {padding:3px 3px 10px;border-bottom:1px solid var(--rule)}
+.ve-editor label {display:grid;gap:6px;min-width:0;font-size:14px;color:var(--muted)}
+.ve-toolbar label,.ve-properties label:has(input[type=text]) {flex:1 1 12em}
+.ve-editor select,.ve-editor input[type=text] {width:100%;font-size:14px;min-height:44px;padding:8px 12px;color:var(--text)}
+.ve-editor button {font-size:14px;padding:5px 10px}
+.ve-editor input[type=color] {width:44px;height:44px;padding:3px;cursor:pointer}
+.ve-canvas {position:relative;user-select:none;-webkit-user-select:none;touch-action:none}
+.ve-canvas svg {display:block;width:100%;height:auto}
+.ve-canvas [data-edit-id] {cursor:grab;touch-action:none}
+.ve-canvas.ve-dragging [data-edit-id] {cursor:grabbing}
+.ve-properties {border-top:1px solid var(--rule);padding:9px 3px 0}
+.ve-hint {margin:7px 3px 10px;font-size:14px;color:var(--muted);line-height:1.7}
+.ve-toolbar .ve-region:not(:disabled) {border:0;border-radius:0;background:none;min-height:44px;color:var(--muted)}
+.ve-toolbar .ve-region[aria-pressed=true] {color:var(--text);font-weight:600;text-decoration:underline var(--accent);text-underline-offset:6px}
+.ve-toolbar .ve-keep:not(:disabled) {background:var(--text);color:var(--bg);border-color:var(--text)}
+.ve-toolbar .ve-remove:not(:disabled) {color:var(--accent)}
+.ve-canvas.ve-selecting {outline:1px dashed var(--control)}
+.ve-canvas.ve-selecting,.ve-canvas.ve-selecting [data-edit-id] {cursor:crosshair}
+.chart-preview .ve-canvas {width:min(100%,calc(57vh * var(--ve-ratio,1)));overflow:hidden}

@@ -1,0 +1,25 @@
+/* 书页阅读 · DESIGN.md 1.0.0. Each document also runs on its own server. */
+:root{
+  --body:19px;
+  --measure:640px;
+  --note:232px;
+  --gutter:56px;
+  --frame:calc(var(--measure) + var(--gutter) + var(--note));
+  --entry-indent:42px;
+  --serif-zh:'Noto Serif SC','Source Han Serif SC','Noto Serif CJK SC','Songti SC','STSong',SimSun,serif;
+  --serif-en:'Source Serif 4',Georgia,'Times New Roman',serif;
+  --serif:var(--serif-en),var(--serif-zh);
+  --kai:'LXGW WenKai','Kaiti SC','STKaiti',KaiTi,var(--serif-zh);
+  --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+:root,[data-theme="sepia"]{--bg:#f4ecd8;--text:#433422;--muted:#6e5c45;--accent:#8a3a22;--rule:#dccfb2;--control:#857560;--figure:#ece2c9;color-scheme:light}
+[data-theme="paper"]{--bg:#f7f5f0;--text:#2b2a27;--muted:#6b665d;--accent:#8c3b2a;--rule:#e0dcd2;--control:#8f8a80;--figure:#efece5;color-scheme:light}
+[data-theme="green"]{--bg:#dbe8d0;--text:#26301f;--muted:#55614a;--accent:#7a3a24;--rule:#c2d2b5;--control:#76816b;--figure:#d0dfc4;color-scheme:light}
+[data-theme="gray"]{--bg:#e9e9e6;--text:#262626;--muted:#5e5e5a;--accent:#8c3b2a;--rule:#d4d4cf;--control:#7c7c77;--figure:#e0e0dc;color-scheme:light}
+[data-theme="night"]{--bg:#1c1a17;--text:#d9d2c5;--muted:#a39a8c;--accent:#d98c6c;--rule:#3a352f;--control:#a39a8c;--figure:#24211d;color-scheme:dark}
+/* 阅读模块语义色：译文、关键信息、思考与引申、疑点。各配色下保持可区分且对比度足够。 */
+:root{--c-trans:#4c6b55;--c-key:#4f6584;--c-insight:#77587a;--c-doubt:#9a6427}
+[data-theme="green"]{--c-trans:#3d6457;--c-key:#4a5f80;--c-insight:#6f5574;--c-doubt:#8c5a20}
+[data-theme="night"]{--c-trans:#9dbfa6;--c-key:#9fb2cc;--c-insight:#c4a9c3;--c-doubt:#d9ab72}
+[data-size="s"]{--body:17px}
+[data-size="l"]{--body:21px}

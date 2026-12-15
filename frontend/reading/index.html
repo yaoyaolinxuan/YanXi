@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="sepia" data-size="m" data-lines="on">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>阅读工作台 · 研析</title>
+  <script src="/appearance.js"></script>
+  <script src="/api/profile.js"></script>
+  <link rel="stylesheet" href="./theme.css">
+  <link rel="stylesheet" href="./reading.css">
+  <link rel="stylesheet" href="./minimap.css?v=minimap-1">
+  <link rel="stylesheet" href="./research.css">
+  <script src="./minimap.js?v=minimap-1" defer></script>
+  <script src="./review-original.js" defer></script>
+  <script src="./review.js" defer></script>
+  <script src="./reading.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <nav class="shell" aria-label="主导航">
+      <a class="brand" href="./"><span class="book" aria-hidden="true"></span>阅读工作台</a>
+      <div class="nav-actions">
+        <a href="./" id="library-link">论文列表</a>
+        <button id="upload" class="primary" type="button">上传论文</button>
+        <input id="pdf-file" type="file" accept="application/pdf,.pdf" hidden>
+      </div>
+    </nav>
+  </header>
+  <main class="shell">
+    <p id="loading" role="status">正在载入论文…</p>
+    <section id="library" hidden>
+      <div class="library-head">
+        <h1>选择论文</h1>
+        <nav class="library-views" aria-label="筛选论文">
+          <a id="view-papers" href="./">已导入正文 <span></span></a>
+          <a id="view-reviews" href="?reviews=1">有审稿 <span></span></a>
+        </nav>
+      </div>
+      <p id="library-summary" role="status" hidden></p>
+      <div id="paper-list"></div>
+    </section>
+    <div id="reader" hidden>
+      <div class="reader-content">
+        <header class="paper-head" tabindex="-1">
+          <p class="venue" id="venue"></p>
+          <h1 id="title"></h1>
+          <div class="actions">
+            <div id="statuses" role="group" aria-label="阅读状态"></div>
+            <button id="prepare-reading" class="primary" type="button" hidden>生成精读</button>
+            <a id="get-fulltext" target="_top" hidden>获取或上传全文</a>
+          </div>
+        </header>
+        <div id="job-progress" hidden>
+          <label for="progress-bar" id="progress-label" role="status"></label>
+          <progress id="progress-bar"></progress>
+        </div>
+        <div class="reading-layout">
+          <nav class="toc panel" aria-label="论文目录">
+            <h2>目录</h2>
+            <button id="toc-toggle" type="button" aria-expanded="false" aria-controls="toc-list">目录 · <span id="toc-current"></span></button>
+            <ul id="toc-list"></ul>
+          </nav>
+          <div class="manuscript" tabindex="-1">
+            <section class="panel summary" hidden>
+              <h2>整体摘要</h2>
+              <div id="summary"></div>
+            </section>
+            <section class="panel review" aria-labelledby="review-title" hidden>
+              <header class="review-head">
+                <h2 id="review-title">审稿意见</h2>
+                <span id="review-decision" hidden></span>
+                <button id="review-forum" type="button" class="read-original" aria-haspopup="dialog" aria-controls="original-dialog" hidden>OpenReview 原文</button>
+              </header>
+              <p id="review-status" role="status">正在载入审稿意见…</p>
+              <div id="review-task" hidden>
+                <p id="review-message" role="status"></p>
+                <button id="review-retry" type="button" hidden>整理审稿</button>
+              </div>
+              <div id="review-meta" hidden></div>
+              <div id="review-list" role="group" aria-label="选择审稿人" hidden></div>
+              <div id="review-points"></div>
+            </section>
+            <div id="pages" hidden></div>
+            <nav class="section-nav" aria-label="章节翻页">
+              <button type="button" id="prev-section">上一节</button>
+              <button type="button" id="next-section">下一节</button>
+            </nav>
+          </div>
+          <aside id="pdf-map" aria-label="原文缩略导航" hidden>
+            <button id="map-toggle" type="button" aria-controls="map-pages" aria-expanded="true">
+              <span>原文</span><span id="map-count"></span>
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">
+                <rect x="1.5" y="2" width="13" height="12" rx="1.5"/><path d="M10 2v12M5.5 6l2 2-2 2"/>
+              </svg>
+            </button>
+            <div id="map-pages"></div>
+            <div id="map-preview" aria-hidden="true" hidden>
+              <img alt=""><span class="map-mark"></span>
+            </div>
+          </aside>
+        </div>
+      </div>
+      <button class="primary" id="qa-open" type="button" aria-controls="qa" aria-expanded="false">论文问答</button>
+      <aside id="qa" aria-labelledby="qa-title" inert>
+        <header class="qa-head">
+          <h2 id="qa-title">论文问答</h2>
+          <button id="qa-close" type="button">关闭</button>
+        </header>
+        <div id="qa-history" role="log" aria-label="问答记录" tabindex="0"></div>
+        <form id="question-form">
+          <label for="question">关于这篇论文，你想了解什么？</label>
+          <textarea id="question" name="question" rows="3" required placeholder="输入问题…"></textarea>
+          <button class="primary" type="submit">提问</button>
+        </form>
+      </aside>
+    </div>
+  </main>
+  <dialog id="original-dialog" aria-labelledby="original-title">
+    <header>
+      <h2 id="original-title">OpenReview 原文</h2>
+      <form method="dialog"><button type="submit" autofocus>关闭</button></form>
+      <select id="original-picker" aria-label="选择英文原帖" hidden></select>
+    </header>
+    <article id="original-body" tabindex="0" aria-label="原帖内容"></article>
+  </dialog>
+  <template id="title-template">
+    <h3 class="block section-heading" tabindex="-1">
+      <span class="heading-text"></span> <small class="heading-original" lang="en"></small> <a class="block-id"></a>
+    </h3>
+  </template>
+  <template id="block-template">
+    <article class="block panel" tabindex="-1">
+      <header class="block-head">
+        <div><span class="kind"></span> <a class="block-id"></a></div>
+        <button class="more" type="button" aria-label="块操作" title="块操作">···</button>
+      </header>
+      <div class="pair">
+        <div class="comparison">
+          <div class="original"><img loading="lazy"></div>
+          <div class="side"><div class="translation"><h3></h3><p></p></div></div>
+        </div>
+      </div>
+    </article>
+  </template>
+  <button id="material-menu" type="button" hidden>存入素材库</button>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

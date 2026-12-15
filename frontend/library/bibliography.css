@@ -1,0 +1,67 @@
+.catalog-row .bib-open {font-size:14px;padding:4px 10px;margin:4px 0 0 8px;vertical-align:baseline}
+.bib-dialog {
+  width:min(720px,calc(100vw - 32px));
+  max-height:90dvh;
+  padding:22px 24px;
+  color:var(--text);
+  overflow:auto;
+  overflow-wrap:anywhere;
+  font-size:14px;
+  line-height:1.7;
+}
+.bib-dialog h2 {margin:0;font-size:24px}
+.bib-toolbar {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  margin-bottom:18px;
+  padding-bottom:14px;
+  border-bottom:1px solid var(--rule);
+}
+.bib-dialog button {font-size:14px;padding:7px 12px}
+.bib-area {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:18px auto 0;max-width:var(--measure)}
+.bib-dialog code,.bib-group code {font-size:14px;color:var(--muted)}
+.bib-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;min-width:0}
+.bib-field {display:grid;gap:6px;color:var(--text);min-width:0;grid-column:1/-1}
+.bib-field :is(input,textarea,select) {font:400 15px/1.6 var(--serif);width:100%;min-width:0}
+.bib-field textarea {resize:vertical}
+.bib-field small {font-size:13px;color:var(--muted);margin-left:8px}
+.bib-type,.bib-year,.bib-doi,.bib-arxiv_id {grid-column:auto}
+.bib-buttons {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.bib-buttons:empty,.bib-notice:empty {display:none}
+.bib-warning,.bib-notice {font-size:14px;line-height:1.7;color:var(--accent)}
+.bib-dialog .bib-notice:not(:empty) {margin-top:14px;padding-block:8px;border-block:1px solid var(--rule)}
+.bib-snapshot {padding-block:14px;margin-top:14px;border-block:1px solid var(--rule)}
+.bib-snapshot>p {margin:6px 0}
+.bib-group {margin-bottom:14px}
+.bib-group h3 {font:400 14px/1.7 var(--serif);color:var(--accent);letter-spacing:.1em;margin:0}
+.bib-group .draft-ref {padding:14px 0;margin:0;font-size:14px}
+.bib-group .bib-buttons a {font-size:14px}
+.formula-dialog fieldset {display:flex;align-items:center;gap:18px;border:none;padding:0;margin:10px 0 14px}
+.formula-dialog legend {font-size:14px;color:var(--muted)}
+.formula-dialog fieldset label {display:inline-flex;align-items:center;gap:6px}
+.formula-dialog input[type=radio] {width:auto;accent-color:var(--accent)}
+.formula-dialog textarea {font:14px/1.7 var(--mono)}
+.formula-dialog>.hint {margin-top:8px}
+.formula-preview {
+  display:grid;
+  align-items:center;
+  text-align:center;
+  min-height:100px;
+  margin-top:14px;
+  padding:14px;
+  overflow-x:auto;
+  background:var(--figure);
+  color:var(--text);
+}
+[data-lines="on"] .formula-preview {background:var(--bg);border:1px solid var(--rule)}
+.formula-dialog .bib-buttons {margin-top:14px}
+.formula-dialog [data-save] {margin-left:auto}
+.formula-preview .katex {font-size:1.45em}
+.formula-typeset .katex-display,.formula-preview .katex-display {margin:.25em 0}
+.formula-display {display:block;text-align:center;max-width:100%;overflow-x:auto}
+@media(max-width:560px) {
+  .bib-fields {grid-template-columns:minmax(0,1fr)}
+  .bib-dialog {padding:16px}
+}

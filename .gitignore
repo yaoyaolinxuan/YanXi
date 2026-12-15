@@ -1,0 +1,16 @@
+/data/
+/config/local.json
+/config/*.tmp
+/config/papers.csv
+.env
+.env.*
+.venv*/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*.pem
+*.key
+*.sqlite*
+*.db*
+*.log
+.DS_Store

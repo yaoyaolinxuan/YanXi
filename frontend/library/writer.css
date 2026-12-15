@@ -1,0 +1,74 @@
+.material-filter {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.material-filter select { min-width: 8rem; }
+.drawer .material-filter { margin: 10px 0; }
+.result.saved-material {
+  border-block: 1px solid var(--text);
+  scroll-margin-block: 18px;
+}
+.result.saved-material h3 { text-decoration: underline var(--accent); text-underline-offset: 5px; }
+.outline-summary {
+  display: flex;
+  gap: 3px 0;
+  flex-wrap: wrap;
+  list-style: none;
+  margin: 10px 0;
+  padding: 0;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.7;
+}
+.outline-summary li:not(:last-child)::after {
+  content: "→";
+  margin-inline: 6px;
+  color: var(--muted);
+}
+.source-refs { margin: 10px 0; color: var(--muted); font-size: 14px; }
+.source-refs > a { display: inline-block; margin: 0 12px 4px 0; font-size: 14px; }
+.source-refs summary { cursor: pointer; }
+.source-refs ul { padding-inline-start: 18px; }
+.source-refs li { margin: 6px 0; overflow-wrap: anywhere; }
+.source-refs li a { margin: 0 8px 0 0; }
+.figure-block .source-refs { text-align: left; }
+.draft-material { min-width: 0; scroll-margin-block: 24px; margin: 18px 0; padding-block: 14px; border-block: 1px solid var(--rule); }
+.draft-material h2 { margin: 4px 0 14px; font-size: 24px; }
+.material-kind { color: var(--accent); font-size: 14px; letter-spacing: .2em; }
+.draft-field { display: grid; gap: 4px; min-width: 0; margin: 10px 0; }
+.draft-field input, .draft-field textarea { min-width: 0; width: 100%; line-height: 1.6; }
+.draft-field textarea { min-height: 48px; resize: vertical; }
+.draft-label { font-size: 14px; color: var(--muted); }
+.outline-steps { padding-inline-start: 24px; margin: 0 0 12px; }
+.outline-steps li { padding-inline-start: 5px; margin-bottom: 14px; }
+.outline-steps li::marker { font-family: var(--serif-en); font-variant-numeric: oldstyle-nums; color: var(--accent); }
+.outline-steps input { font-weight: 600; }
+.paper-steps{counter-reset:chapter;list-style:none;padding:0}
+.paper-steps>li{counter-increment:chapter;border-top:1px solid var(--rule);padding-top:10px}
+.paper-steps>li::before{content:"第 " counter(chapter) " 章";font-size:14px;color:var(--muted)}
+.paper-steps summary{cursor:pointer;color:var(--text);font-size:14px}
+.paper-steps details{margin-top:8px}
+.paper-children{list-style:none;padding-inline-start:15px}
+[data-lines="on"] .paper-children{border-inline-start:1px solid var(--rule)}
+.paper-steps li>a{font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.paper-step-actions{display:flex;gap:6px;flex-wrap:wrap;margin-block:6px}
+.draft-material button, .source-refs { line-height: 1.6; }
+.outline-steps button, .comparison-table button, .material-footer button { padding: 3px 8px; font-size: 14px; }
+.comparison-scroll { overflow-x: auto; padding-block: 6px; }
+.comparison-table { width: 100%; table-layout: fixed; margin: 8px 0; }
+.comparison-table th, .comparison-table td { padding: 10px 6px; vertical-align: top; }
+.comparison-table .draft-field { margin: 0; }
+.comparison-table textarea { padding: 5px 7px; font-size: 14px; }
+.comparison-table th:last-child { width: 64px; }
+.material-footer { display: flex; gap: 8px 15px; flex-wrap: wrap; justify-content: space-between; align-items: start; margin-top: 15px; padding-top: 9px; border-top: 1px solid var(--rule); }
+.material-footer .source-refs { margin: 0; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 600px) {
+  .comparison-table, .comparison-table tbody, .comparison-table tr, .comparison-table td { display: block; width: 100%; }
+  .comparison-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .comparison-table tr { padding-bottom: 10px; border-bottom: 1px solid var(--rule); }
+  .comparison-table td { padding: 5px 6px; border: 0; }
+  .comparison-table td[data-column]::before { content: attr(data-column); font-size: 14px; color: var(--muted); }
+}
