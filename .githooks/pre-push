@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+while read -r local_ref local_oid remote_ref remote_oid; do
+    if [ "$remote_ref" = "refs/heads/main" ]; then
+        echo "研晰保护 main 分支。请推送到功能分支，提交 PR 交由另一位共创者审核。" >&2
+        exit 1
+    fi
+done
