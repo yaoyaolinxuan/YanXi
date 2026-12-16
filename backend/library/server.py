@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from . import bibliography, components, discovery, drafts, experiments, init_catalog as catalog, insights, paper_graph
 from .deadlines import load_deadlines
 from backend.shared import jobs, workspace
+from backend.shared.local_requests import allowed_request
 from .init_catalog import DB, ROOT
 from .materials import Problem, collect, initialize, material, preview, search
 from .flower import render_flower
@@ -75,6 +76,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.dispatch("POST")
 
+    def do_PUT(self):
+        self.dispatch("PUT")
+
     def do_PATCH(self):
         self.dispatch("PATCH")
 
@@ -114,10 +118,19 @@ class Handler(BaseHTTPRequestHandler):
         self.output(202, dict(task, task_id=task["id"]))
 
     def dispatch(self, method):
-        parsed = urlsplit(self.path)
-        path = parsed.path
-        params = {k:values[0] for k,values in parse_qs(parsed.query).items()}
         try:
+            hosts = self.headers.get_all("Host", [])
+            if len(hosts) != 1 or not re.fullmatch(r"(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?", hosts[0], re.I):
+                raise Problem(403, "invalid_host", "只允许通过本机地址访问研析。")
+            if not allowed_request(method, "http", hosts[0], self.headers.get_all("Origin", []),
+                                   self.headers.get_all("Sec-Fetch-Site", [])):
+                raise Problem(403, "invalid_origin", "请从本机研析页面操作。")
+            if method == "PUT":
+                self.send_error(501, "Unsupported method ('PUT')")
+                return
+            parsed = urlsplit(self.path)
+            path = parsed.path
+            params = {k:values[0] for k,values in parse_qs(parsed.query).items()}
             if method == "GET" and path == "/api/profile.js":
                 from backend.shared.profile import get_profile
                 value = json.dumps(get_profile(), ensure_ascii=True)

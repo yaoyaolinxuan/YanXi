@@ -12,27 +12,17 @@ from fastapi import FastAPI, Request, HTTPException, Depends
 from fastapi.responses import Response
 from backend.shared.profile import Profile, get_profile, save_profile
 from fastapi.responses import StreamingResponse
-from fastapi.staticfiles import StaticFiles
 import httpx
 from starlette.background import BackgroundTask
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 import uvicorn
 
 from backend.library import server
 from backend.reading import team
-from backend.reading.devserver import paper_asset
+from backend.reading.devserver import ReadingStaticFiles, paper_asset
 from backend.reading.router import router as reading_router
 from backend.shared import model_routes
+from backend.shared.local_requests import protect_local_app
 from backend.shared.codex_models import WorkbenchModels
-
-
-class ReadingStaticFiles(StaticFiles):
-    """Revalidate embedded reader assets on refresh, as in the standalone reader."""
-
-    async def get_response(self, path, scope):
-        response = await super().get_response(path, scope)
-        response.headers["Cache-Control"] = "no-cache"
-        return response
 
 
 def create_app(db_path=server.DB):
@@ -63,7 +53,7 @@ def create_app(db_path=server.DB):
 
     app = FastAPI(title="研析", lifespan=lifespan)
     app.state.models = models
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+    protect_local_app(app)
     app.include_router(model_routes.router(models))
     app.include_router(reading_router)
     app.add_api_route("/data/papers/{folder}/{asset:path}", paper_asset, methods=["GET"])

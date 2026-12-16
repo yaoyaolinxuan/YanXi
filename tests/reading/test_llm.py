@@ -119,4 +119,50 @@ def test_answer_cache_tracks_reading_model_and_keeps_standalone_answers(monkeypa
     assert qa.answer("paper", question) == first
     assert model_calls == [initial, "different"]
     monkeypatch.setattr(store, "team", None)
-    assert qa.answer("paper", question) == legacy
+    monkeypatch.setenv("READING_QA_MODEL", "standalone")
+    standalone = Mock(return_value={"answer": "独立版新回答[p1-b1]", "sources": ["p1-b1"]})
+    monkeypatch.setattr(qa, "call_json", standalone)
+    assert qa.answer("paper", question) == standalone.return_value
+    assert qa.answer("paper", question) == standalone.return_value
+    standalone.assert_called_once()
+
+
+@pytest.mark.parametrize("joint", [False, True])
+@pytest.mark.parametrize("change", ["next_page", "late_reply"])
+def test_answer_cache_tracks_source_blocks(tmp_path, monkeypatch, joint, change):
+    models = Mock()
+    models.settings.return_value = {"effective": {"reading": "reader"}, "revision": 0}
+    monkeypatch.setattr(store, "team", SimpleNamespace(models=models) if joint else None)
+    monkeypatch.setenv("READING_QA_MODEL", "reader")
+    monkeypatch.setattr(qa, "paper_dir", lambda paper: tmp_path)
+    first = {"id": "p1-b1", "kind": "text", "en": "First page."}
+    second = {"id": "p2-b1", "kind": "text", "en": "Second page."}
+    updated = {**first, "en": "Revised page."}
+    blocks = [first]
+    read = Mock(side_effect=lambda paper: blocks.copy())
+    monkeypatch.setattr(store, "get_blocks", read)
+    question = "原文依据？"
+
+    def reply(prompt, *args, **kwargs):
+        if updated["en"] in prompt:
+            evidence = updated
+        elif second["en"] in prompt:
+            evidence = second
+        else:
+            assert first["en"] in prompt
+            if change == "late_reply":
+                # Replace the PDF after the prompt was sent, before the old reply arrives.
+                blocks[:] = [updated]
+            evidence = first
+        return {"answer": evidence["en"], "sources": [evidence["id"]]}
+
+    model = Mock(side_effect=reply)
+    monkeypatch.setattr(qa, "call_json", model)
+    assert qa.answer("paper", question)["answer"] == "First page.[p1-b1]"
+    if change == "next_page":
+        blocks.append(second)
+    current = qa.answer("paper", question)
+    assert current["answer"] == ("Second page.[p2-b1]" if change == "next_page" else "Revised page.[p1-b1]")
+    assert qa.answer("paper", question) == current
+    assert model.call_count == 2
+    assert read.call_count == 3

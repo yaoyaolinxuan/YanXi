@@ -242,7 +242,7 @@ export function mountDraftLibrary({onOpen,onLeave,onMaterial,onExperiments,onEdi
       const copy=JSON.parse(raw);
       if (JSON.stringify(fields(copy))===JSON.stringify(fields(s.doc))) {backup(s);return;}
       const conflict=copy.revision!==s.doc.revision;
-      Object.assign(s.doc,fields(copy));s.serial++;
+      Object.assign(s.doc,fields(copy),{revision:copy.revision});s.serial++;
       if (conflict) failed(s,Object.assign(Error("发现未同步的本地修改，数据库版本已变化。请另存或重新载入。"),{status:409}));
       else {status.textContent="已恢复未保存的修改";s.timer=setTimeout(()=>flush(s),450);}
     } catch {status.textContent="本地恢复副本不可读，已载入数据库版本。";}

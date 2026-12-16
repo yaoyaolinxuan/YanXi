@@ -118,6 +118,59 @@ def conflict(b,base):
 
 
 
+def recovered_draft(b,base,scenario):
+    route=new_draft(b,base,"恢复测试")
+    copy=saved(b)
+    copy["blocks"]=[{"kind":"text","text":"乙的旧正文"},
+                    {"kind":"outline","card":{"type":"outline","title":"旧提纲"},
+                     "content":{"steps":[{"heading":"方法","prompt":"待转换"}]}},
+                    {"kind":"text","text":""}]
+    other=b.new_tab()
+    other.confirm=True
+
+    def refresh():
+        other.cmd("Page.reload",ignoreCache=True)
+        other.when("!window.q && document.readyState==='complete' && document.querySelector('.draft-material')")
+        other.eval("window.q=s=>document.querySelector(s);true")
+        assert other.eval("q('.paragraph').innerText")=="乙的旧正文"
+
+    try:
+        page(other,base,route)
+        other.when("q('.paragraph')")
+        if scenario!="auto":
+            b.eval("q('.paragraph').focus()")
+            b.cmd("Input.insertText",text="甲的新版正文")
+            latest=saved(b)
+            assert latest["blocks"][0]["text"]=="甲的新版正文"
+        key="yanxi/pending-draft/"+copy["id"]
+        other.eval(f"sessionStorage.setItem('{key}',JSON.stringify({json.dumps(copy)}))")
+        refresh()
+        if scenario=="auto":
+            assert saved(other)["blocks"]==copy["blocks"]
+            assert other.eval(f"sessionStorage.getItem('{key}')") is None
+        else:
+            other.when("q('#save-state').innerText.includes('数据库版本已变化')")
+            if scenario=="reload":
+                field(other,"#draft-title","乙再次编辑")
+                refresh()
+                other.when("q('#save-state').innerText.includes('另存副本') || q('#save-state').innerText==='已保存'")
+                assert other.eval("q('#draft-title').value")=="乙再次编辑"
+            else:
+                other.click(".draft-material button","转为可编辑章节")
+                other.click("#draft-dialog-body button","保存副本并转换")
+                other.when("q('#draft-dialog-error').textContent || q('.writing-heading')")
+            actual=load_doc(b)
+            assert actual==latest,(scenario,actual["revision"],actual["blocks"])
+            assert other.eval("q('#save-state').innerText.includes('另存副本')")
+            if scenario=="convert":
+                assert "请先解决保存冲突" in other.eval("q('#draft-dialog-error').textContent")
+        assert not other.errors and not other.bad_assets
+    finally:
+        other.cmd("Page.close")
+        b.cmd("Page.bringToFront")
+    print("PASS 恢复备份",scenario,flush=True)
+
+
 class SimulatedWriter(BaseHTTPRequestHandler):
     requests=[]
     mode="ok"
@@ -284,6 +337,63 @@ def boundaries(b,base):
     print("PASS 输入法合成、方向键、跨片段选择、阻止跨对象发送、原子删除与撤销",flush=True)
 
 
+def experiment_ranking(b,base):
+    page(b,base,"#library")
+    results=b.eval("""(async()=>{
+        const {mountExperiments}=await import('/experiments.js');
+        const draft={id:'draft',experiment_ids:['trial'],blocks:[]};
+        const item={id:'trial',name:'Trial',version:1,status:'completed',source:'import'};
+        const sidebar=document.createElement('div'), inserted=[];
+        const ui=mountExperiments({sidebar,getDraft:()=>draft,insertBlock:block=>inserted.push(block)});
+        async function check(rows, metric='MSE', direction='lower') {
+            const fetchOriginal=window.fetch;
+            window.fetch=(url,...args)=>url==='/api/library/experiments'
+                ? Promise.resolve(Response.json([{...item,rows}])) : fetchOriginal(url,...args);
+            try {await ui.refreshSidebar();} finally {window.fetch=fetchOriginal;}
+            const card=sidebar.querySelector('.exp-side-card');
+            const [score,order]=card.querySelectorAll('select');
+            score.value=metric;score.onchange();
+            order.value=direction;order.onchange();
+            const message=()=>card.querySelector('[role=status]').textContent;
+            const warning=message();
+            const click=name=>[...card.querySelectorAll('button')].find(n=>n.textContent===name).click();
+            click('插入表格');click('插入结果分析');
+            const [block,note]=inserted.splice(0);
+            const saved=JSON.stringify(block), table=ui.renderBlock(block);
+            if (JSON.stringify(block)!==saved) throw Error('Rendering changed the snapshot');
+            const marks=selector=>[...table.querySelectorAll(selector)].map(cell=>
+                [cell.parentElement.cells[1].textContent,block.columns[cell.cellIndex]]);
+            if (metric==='MAE') click('绘制花瓣图');
+            return {best:marks('.exp-first'),second:marks('.exp-second'),text:note.text,warning,feedback:message()};
+        }
+        const a={model:'A',dataset:'D',metrics:{MSE:0.1}};
+        const b={model:'B',dataset:'D',metrics:{MSE:0.2,MAE:0.3}};
+        const c={model:'C',dataset:'D',metrics:{MSE:0.3,MAE:0.4}};
+        return {
+            mse:await check([a,b,c]), mae:await check([a,b,c],'MAE'),
+            tie:await check([a,b,c,{...c,model:'E'}],'MSE','higher'),
+            single:await check([a,b],'MAE'), duplicate:await check([a,b,b,c]),
+            conditions:await check([a,b,{...c,config:{year:2024}}]),
+            unnamed:await check([a,b,{...c,model:''}]), ungrouped:await check([a,b,{...c,dataset:''}]),
+            unordered:await check([a,b,c],'MSE','')
+        };
+    })()""")
+    mse,mae=results["mse"],results["mae"]
+    assert mse["best"]==[["A","MSE"]] and mse["second"]==[["B","MSE"]],mse
+    assert "A 的 MSE 为 0.1" in mse["text"] and "比 B" in mse["text"],mse
+    assert mae["best"]==[["B","MAE"]] and mae["second"]==[["C","MAE"]],mae
+    assert "B 的 MAE 为 0.3" in mae["text"] and "比 C" in mae["text"] and "A 未报告 MAE" in mae["text"],mae
+    assert "不参与排名" in mae["warning"] and "补齐" in mae["feedback"],mae
+    tie=results["tie"]
+    assert tie["best"]==[["C","MSE"],["E","MSE"]] and tie["second"]==[["B","MSE"]],tie
+    assert "C、E" in tie["text"] and "比 B" in tie["text"],tie
+    for name in ("single","duplicate","conditions","unnamed","ungrouped","unordered"):
+        result=results[name]
+        assert not result["best"] and not result["second"] and "比 " not in result["text"],(name,result)
+    assert "A 未报告 MAE" in results["single"]["text"]
+    print("PASS 实验指标缺值、表格和分析排名、并列、不可比条件与绘图拦截",flush=True)
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="writer-recovery-") as tmp:
         root=Path(tmp)
@@ -294,8 +404,11 @@ def main():
             with browser(base,root/"downloads") as b:
                 legacy(b,base)
                 conflict(b,base)
+                for scenario in ("reload","convert","auto"):
+                    recovered_draft(b,base,scenario)
                 assistant(b,base)
                 boundaries(b,base)
+                experiment_ranking(b,base)
                 assert not b.errors,b.errors
                 assert not b.bad_assets,b.bad_assets
         finally:

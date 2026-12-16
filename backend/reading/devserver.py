@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from backend.shared.local_requests import protect_local_app
 from backend.shared.profile import get_profile
 from . import store
 from .router import router
@@ -22,6 +23,7 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
+protect_local_app(app)
 app.include_router(router)
 
 
@@ -37,13 +39,13 @@ def appearance():
     return FileResponse(store.PROJECT / "frontend/shared/appearance.js", media_type="text/javascript")
 
 
-@app.middleware("http")
-async def revalidate_frontend(request, call_next):
-    # 前端文件每次刷新都向服务器确认，改了样式不用强制刷新。
-    response = await call_next(request)
-    if request.url.path.startswith("/reading/"):
+class ReadingStaticFiles(StaticFiles):
+    """Revalidate reader assets without wrapping progress streams."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-cache"
-    return response
+        return response
 
 
 @app.get("/data/papers/{folder}/{asset:path}")
@@ -59,7 +61,7 @@ def paper_asset(folder: str, asset: str):
     return FileResponse(path)
 
 
-app.mount("/reading", StaticFiles(directory=store.PROJECT / "frontend/reading", html=True), name="reading")
+app.mount("/reading", ReadingStaticFiles(directory=store.PROJECT / "frontend/reading", html=True), name="reading")
 
 
 @app.get("/")

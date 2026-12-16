@@ -83,10 +83,10 @@ export function defaultDirection(metric) {
   return "";
 }
 
-function consistent(rows,metric) {
+function consistent(rows) {
   const configs=new Map(), seen=new Set();
   for (const row of rows) {
-    if (!row.model || !row.dataset || metric && !Number.isFinite(row.metrics[metric])) return false;
+    if (!row.model || !row.dataset || row.model==="未标注" || row.dataset==="未标注") return false;
     const key=JSON.stringify([row.model,row.dataset]);
     if (seen.has(key)) return false;
     seen.add(key);
@@ -96,6 +96,16 @@ function consistent(rows,metric) {
   }
   return true;
 }
+function missingMetric(rows,metric) {
+  return rows.some(row => !Number.isFinite(row.metrics[metric]));
+}
+
+function comparisonHint(rows,metric,direction) {
+  if (!consistent(rows)) return "标签不全、对象重复或组内研究条件不同，只列实测数值。";
+  const missing = missingMetric(rows,metric) ? "未报告 "+metric+" 的对象不参与排名，绘图前请补齐。" : "";
+  return missing + (direction ? "" : "请选择比较方向，否则仅列数值。");
+}
+
 function publicSettings(config) {
   // Only allow simple quantitative study descriptors into generated text.
   const keys=/^(sample_size|sample_count|duration|duration_days|interval|year|replicates|n|样本量|重复次数|年份|观测时长)$/i;
@@ -117,8 +127,7 @@ function singleActions(item) {
   metric.ariaLabel="单项指标";order.ariaLabel="单项比较方向";
   metric.onchange=()=>{order.value=defaultDirection(metric.value);warn();};
   function warn() {
-    status.textContent=!consistent(item.rows,metric.value) ? "缺少指标、标签不全或实验条件不同，分析只列实测数值。"
-      : !order.value?"请选择比较方向，否则仅列数值。":"";
+    status.textContent=comparisonHint(item.rows,metric.value,order.value);
   }
   order.onchange=warn;metric.onchange();
   function option(label,action) {
@@ -156,27 +165,36 @@ function tableData(rows) {
 }
 
 // Compare only distinct models inside the same named dataset and metric.
-function resultsTable({columns, cells, metric, direction,comparable=true}) {
-  const ranks = new Map();
+function rankMetric({columns,cells,comparable}, metric, direction) {
+  const col = columns.indexOf(metric,2);
+  const groups = new Map();
+  if (col < 0) return groups;
+  // Older snapshots can lack the comparison flag. Never override a stored veto.
+  const canRank = comparable !== false && ["lower","higher"].includes(direction) &&
+    consistent(cells.map(([dataset,model]) => ({dataset,model})));
   for (const row of cells) {
-    if (!comparable || row.includes("—") || row[0] === "未标注" || row[1] === "未标注") continue;
-    if (!ranks.has(row[0])) ranks.set(row[0], new Map());
-    const byMetric = ranks.get(row[0]);
-    for (let col = 2; col < columns.length; col++) {
-      const value = Number(row[col]);
-      const order = columns[col] === metric ? direction : defaultDirection(columns[col]);
-      if (!Number.isFinite(value) || !order) continue;
-      if (!byMetric.has(col)) byMetric.set(col, {order, values:new Set(), n:0});
-      const scores = byMetric.get(col);
-      scores.n++;
-      scores.values.add(value);
-    }
+    const [dataset,model] = row;
+    if (!groups.has(dataset)) groups.set(dataset,{entries:[],missing:[]});
+    const group = groups.get(dataset);
+    const value = String(row[col] ?? "").trim();
+    if (value && Number.isFinite(Number(value))) group.entries.push({model,value:Number(value)});
+    else group.missing.push(model);
   }
-  for (const byMetric of ranks.values()) {
-    for (const scores of byMetric.values()) {
-      scores.top = [...scores.values].sort((a,b) => scores.order === "lower" ? a-b : b-a).slice(0,2);
-    }
+  for (const group of groups.values()) {
+    const {entries} = group;
+    if (!canRank || entries.length < 2) continue;
+    entries.sort((a,b) => direction === "lower" ? a.value-b.value : b.value-a.value);
+    group.best = entries[0].value;
+    group.tied = entries.filter(r => r.value === group.best);
+    group.next = entries[group.tied.length];
   }
+  return groups;
+}
+
+function resultsTable(data) {
+  const {columns,cells,metric,direction} = data;
+  const selected = columns.indexOf(metric,2);
+  const groups = rankMetric(data,metric,direction);
   const box = el("div",undefined,"exp-table");
   const scroll = el("div",undefined,"exp-scroll");
   const table = el("table");
@@ -195,14 +213,13 @@ function resultsTable({columns, cells, metric, direction,comparable=true}) {
     fields.forEach((value,col) => {
       const cell = row.insertCell();
       cell.textContent = value;
-      const scores = ranks.get(fields[0])?.get(col);
-      if (scores?.n > 1 && fields[1] !== "未标注") {
-        const index = scores.top.indexOf(Number(value));
-        if (index < 0) return;
-        cell.className = index === 0 ? "exp-first" : "exp-second";
-        cell.title = index === 0 ? "组内最优" : "组内次优";
-        ranked = true;
-      }
+      const group = groups.get(fields[0]);
+      if (col !== selected || !group?.tied || !String(value ?? "").trim()) return;
+      const first = Number(value) === group.best;
+      if (!first && Number(value) !== group.next?.value) return;
+      cell.className = first ? "exp-first" : "exp-second";
+      cell.title = first ? "组内最优" : "组内次优";
+      ranked = true;
     });
   }
   scroll.append(table);
@@ -236,27 +253,19 @@ function setupText(item) {
 }
 
 function analysisText({rows}, metric, direction) {
-  if (!consistent(rows,metric)) direction='';
-  const datasets = new Map();
-  for (const row of rows) {
-    if (!Number.isFinite(row.metrics[metric])) continue;
-    if (!datasets.has(row.dataset)) datasets.set(row.dataset, []);
-    datasets.get(row.dataset).push({model:row.model, value:row.metrics[metric]});
-  }
+  const groups = rankMetric(tableData(rows),metric,direction);
   const sentences = [];
-  for (const [dataset, entries] of datasets) {
-    const intro = dataset ? "在 " + dataset + " 上，" : "在未注明分组的记录中，";
-    if (!dataset || !direction || !entries.every(r => r.model) || entries.length < 2) {
-      sentences.push(intro + entries.map(r => (r.model || "未标注比较对象") + " 的 " + metric + " 为 " + r.value).join("，") + "。");
+  for (const [dataset, {entries,missing,best,tied,next}] of groups) {
+    const intro = dataset && dataset !== "未标注" ? "在 " + dataset + " 上，" : "在未注明分组的记录中，";
+    if (missing.length) sentences.push(intro + missing.join("、") + " 未报告 " + metric + "。");
+    if (!entries.length) continue;
+    if (!tied) {
+      sentences.push(intro + entries.map(r => (r.model === "未标注" ? "未标注比较对象" : r.model) + " 的 " + metric + " 为 " + r.value).join("，") + "。");
       continue;
     }
-    entries.sort((a,b) => direction === "lower" ? a.value-b.value : b.value-a.value);
-    const best = entries[0].value;
-    const tied = entries.filter(r => r.value === best);
     const models = tied.map(r => r.model).join("、");
-    const next = entries[tied.length];
     const lead = intro + models + " 的 " + metric + (tied.length > 1 ? " 均为 " : " 为 ") + best;
-    if (!next) sentences.push(lead + "，各比较对象相同。");
+    if (!next) sentences.push(lead + "，已报告该指标的比较对象数值相同。");
     else {
       const difference = Math.abs(best - next.value);
       const percent = difference / next.value * 100;
@@ -273,16 +282,15 @@ function analysisText({rows}, metric, direction) {
 export function chartCSV(rows, metric) {
   if ([metric,...rows.flatMap(row=>[row.dataset,row.model])].some(hasPrivateSetting))
     throw Error("绘图标签含路径或私密字段，请核对数据记录。");
-  if (!consistent(rows,metric)) throw Error("无法排名，请先补齐指标、比较对象和分组，并核对每组研究条件一致且比较对象不重复。");
-  const selected = rows.filter(row => Number.isFinite(row.metrics[metric]));
-  if (selected.some(row => !row.dataset || !row.model)) throw Error("请先补全比较对象与分组名称再绘图。");
-  const groups = unique(selected.map(row => row.dataset)).length;
-  const models = unique(selected.map(row => row.model)).length;
-  if (!selected.length || groups > 12 || models > 8 || groups * models > 64) {
+  if (missingMetric(rows,metric)) throw Error("请先补齐所有比较对象的 "+metric+" 再绘图。");
+  if (!consistent(rows)) throw Error("请补全比较对象与分组，并核对每组研究条件一致且比较对象不重复。");
+  const groups = unique(rows.map(row => row.dataset)).length;
+  const models = unique(rows.map(row => row.model)).length;
+  if (!rows.length || groups > 12 || models > 8 || groups * models > 64) {
     throw Error("花瓣图支持 1 至 12 个分组、最多 8 个比较对象与 64 个柱位。请精简数据后导入。");
   }
   const quoted = str => '"' + str.replaceAll('"','""') + '"';
-  return ["dataset,variant,score",...selected.map(row =>
+  return ["dataset,variant,score",...rows.map(row =>
     [quoted(row.dataset), quoted(row.model), row.metrics[metric]].join(","))].join("\n");
 }
 
@@ -828,8 +836,7 @@ export function mountExperiments({root,sidebar,getDraft,save,insertBlock,openFlo
       const msg=feedback();
       function remember() {
         choices.set(id,{metric:score.value,direction:order.value});
-        msg.textContent=!consistent(item.rows,score.value) ? "缺少指标或实验条件不同，分析将只列数值。"
-          : !order.value ? "方向未知，分析只列数值。绘图前请先确认方向。" : "";
+        msg.textContent=comparisonHint(item.rows,score.value,order.value);
       }
       score.onchange=()=>{order.value=defaultDirection(score.value);remember();};
       order.onchange=remember;

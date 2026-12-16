@@ -15,7 +15,7 @@ from writer_cdp import browser, wait
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from backend.reading import pipeline, segment, store, team
+from backend.reading import pipeline, qa, segment, store, team
 import pymupdf
 from backend.library import paper_store
 from backend.shared import jobs
@@ -35,7 +35,8 @@ def prepare_offline(paper_id, pdf, prepare):
     evidence = next(block for block in blocks if block["kind"] == "text")
     answer = {"answer": evidence["en"], "sources": [evidence["id"]]}
     model = team.models.effective("reading")
-    (pdf.parent / store.qa_cache_filename()).write_text(json.dumps({model: {QUESTION: answer}}), encoding="utf-8")
+    key = qa.cache_key(store.get_blocks(paper_id), QUESTION)
+    (pdf.parent / store.qa_cache_filename()).write_text(json.dumps({model: {key: answer}}), encoding="utf-8")
     team.mark_complete(pdf)
 
 
