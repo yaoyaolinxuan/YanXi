@@ -87,8 +87,9 @@ class ModelSettingsTest(unittest.TestCase):
 
     def test_public_brief_uses_b_only_when_selected(self):
         self.save("shared", writing="writer").raise_for_status()
-        from test_frontier import sample_paper
-        row = dict(sample_paper(), note="private note")
+        row = dict(id="paper", title="Oral history of rural towns", short_name="Towns",
+                   abstract="How did towns grow? We examine public archives.",
+                   source_name=frontier.CROSSREF, signal="Crossref", note="private note")
         self.reply = {"items": [{"id": row["id"], **dict.fromkeys(frontier.BRIEF_FIELDS, "摘要")}]}
         frontier._brief([row], {}, models=self.models, generate=False)
         self.assertEqual(self.calls, [])

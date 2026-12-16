@@ -1,4 +1,4 @@
-"""Run python -X utf8 tests/reading_browser.py to check the unified reader in local Chrome."""
+"""Run python -X utf8 tests/browser/reading_browser.py to check the unified reader in local Chrome."""
 from contextlib import contextmanager
 import json
 import os
@@ -13,7 +13,7 @@ import uvicorn
 
 from writer_cdp import browser, wait
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from backend.reading import pipeline, qa, segment, store, team
 import pymupdf

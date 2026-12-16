@@ -1,4 +1,4 @@
-"""Run with python -X utf8 tests/writer_browser.py. Uses only synthetic manuscripts and a temporary profile."""
+"""Shared page helpers for the offline writer and profile browser checks."""
 from contextlib import closing
 import json
 from pathlib import Path
@@ -13,7 +13,7 @@ from zipfile import ZipFile, is_zipfile
 
 from writer_cdp import browser, wait
 
-ROOT=Path(__file__).resolve().parents[1]
+ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 from backend.library import server
 

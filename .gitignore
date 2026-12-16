@@ -1,16 +1,34 @@
+# Local workspace, imports and private settings
 /data/
 /config/local.json
 /config/*.tmp
 /config/papers.csv
 .env
 .env.*
-.venv*/
-.pytest_cache/
-__pycache__/
-*.py[cod]
+!.env.example
 *.pem
 *.key
 *.sqlite*
 *.db*
 *.log
+
+# Python environments and generated files
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+/build/
+/dist/
+*.egg-info/
+
+# Local editors and tools
+.idea/
+.vscode/
+node_modules/
 .DS_Store
+Thumbs.db

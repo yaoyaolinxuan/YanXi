@@ -20,42 +20,13 @@ from backend.shared.local_requests import allowed_request
 from .init_catalog import DB, ROOT
 from .materials import Problem, collect, initialize, material, preview, search
 from .flower import render_flower
+from .static_assets import FILES
 from . import figure_library, paper_store
 
 
-WEB = ROOT / "frontend" / "library"
 CHART_START = {"title": "分组比较（示例）", "csv": "dataset,variant,score\nA,X,4\nA,Y,7\nB,X,6\nB,Y,3\nC,X,2\nC,Y,5",
                "direction": "higher", "color": "#6956bf"}
 CHART_EXAMPLE = render_flower(CHART_START).encode("utf-8")
-FILES = {
-    "/": (WEB / "index.html", "text/html; charset=utf-8"),
-    "/style.css": (WEB / "style.css", "text/css"),
-    "/appearance.js": (WEB.parent / "shared" / "appearance.js", "text/javascript"),
-    "/library.js": (WEB / "library.js", "text/javascript"),
-    "/writer.js": (WEB / "writer.js", "text/javascript"),
-    "/reader.js": (WEB / "reader.js", "text/javascript"),
-    "/reader.css": (WEB / "reader.css", "text/css"),
-    "/writer.css": (WEB / "writer.css", "text/css"),
-    "/vector-editor.js": (WEB / "vector-editor.js", "text/javascript"),
-    "/vector-editor.css": (WEB / "vector-editor.css", "text/css"),
-}
-for name in ("profile.js", "profile.css", "workspace.js", "local-api.js", "components.js", "components.css", "deadlines.js", "deadlines.css",
-             "paper-graph.js", "paper-graph.css", "paper-map.js", "graph-canvas.js",
-             "discovery.js", "frontier.js", "frontier.css",
-             "full-reader.js", "full-reader.css", "reading-home.js", "reading-home.css",
-             "paper-import.js", "figure-gallery.js", "reading-components.js",
-             "figure-editor.js", "material-tools.js", "material-tools.css", "draft-serialize.js",
-             "bibliography.js", "formula.js", "bibliography.css", "writing-body.js", "writing-body.css",
-             "ai-writing.js", "experiment-review.js", "model-settings.js", "model-settings.css",
-             "katex/katex.mjs", "katex/katex.min.css",
-             "draft-library.js", "draft-export.js", "draft-library.css", "experiments.js", "experiments.css"):
-    mime = "text/javascript" if name.endswith((".js", ".mjs")) else "text/css"
-    FILES["/" + name] = (WEB / name, mime + "; charset=utf-8")
-for name in ("research.js", "research-data.js", "research-topics.js", "research.css"):
-    mime = "text/javascript" if name.endswith(".js") else "text/css"
-    FILES["/reading/" + name] = (WEB.parent / "reading" / name, mime + "; charset=utf-8")
-for font in (WEB / "katex" / "fonts").glob("KaTeX_*.woff2"):
-    FILES["/katex/fonts/" + font.name] = (font, "font/woff2")
 
 
 class Handler(BaseHTTPRequestHandler):

@@ -1,14 +1,14 @@
-// Run with node --test tests/local_api.mjs. No network requests are made.
+// Run with node --test tests/frontend/local_api.mjs. No network requests are made.
 import assert from "node:assert/strict";
 import test from "node:test";
-import {localFetch} from "../frontend/library/local-api.js";
+import {localFetch} from "../../frontend/library/js/local-api.js";
 
 const disconnected = async () => { throw new TypeError("offline"); };
 for (const [platform, navigator, hint] of [
-  ["Windows", {userAgentData:{platform:"Windows"}}, /双击.*「启动研析\.cmd」/],
-  ["macOS", {userAgentData:{platform:"macOS"}}, /双击.*「启动研析\.command」/],
-  ["MacIntel", {platform:"MacIntel"}, /双击.*「启动研析\.command」/],
-  ["Win32", {platform:"Win32"}, /双击.*「启动研析\.cmd」/],
+  ["Windows", {userAgentData:{platform:"Windows"}}, /双击.*scripts.*「启动研析\.cmd」/],
+  ["macOS", {userAgentData:{platform:"macOS"}}, /双击.*scripts.*「启动研析\.command」/],
+  ["MacIntel", {platform:"MacIntel"}, /双击.*scripts.*「启动研析\.command」/],
+  ["Win32", {platform:"Win32"}, /双击.*scripts.*「启动研析\.cmd」/],
   ["Linux", {platform:"Linux x86_64"}, /项目目录.*\.venv\/bin\/python -m backend\.workbench --open/],
 ]) {
   test("8780 on " + platform, async () => {

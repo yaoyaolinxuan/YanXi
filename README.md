@@ -4,7 +4,7 @@
 
 研析从空白论文库开始，没有预设学科。准备一篇自己的 PDF 就能试用，基础阅读和写作无需配置 AI。
 
-[快速启动](#快速启动) · [试读一篇论文](#试读一篇论文) · [按专业定制](#按专业定制) · [批量导入书目](#批量导入书目) · [联网与 AI](#哪些操作需要联网) · [数据与备份](#数据与备份)
+[快速启动](#快速启动) · [试读一篇论文](#试读一篇论文) · [按专业定制](#按专业定制) · [批量导入书目](#批量导入书目) · [联网与 AI](#哪些操作需要联网) · [数据与备份](#数据与备份) · [目录与开发](docs/development.md)
 
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
@@ -15,7 +15,14 @@
 
 ## 快速启动
 
-准备 **Python 3.12** 和浏览器。下载并解压源码，或克隆仓库后，在能看到 `requirements.txt` 的项目根目录打开终端。
+准备 **Python 3.12** 和浏览器。[下载并解压源码](https://github.com/yaoyaolinxuan/YanXi/archive/refs/heads/main.zip)，或用 Git 克隆仓库。
+
+```bash
+git clone https://github.com/yaoyaolinxuan/YanXi.git
+cd YanXi
+```
+
+以下命令都在项目根目录运行，那里有 `requirements.txt` 和 `scripts/`。
 
 ### Windows
 
@@ -37,7 +44,9 @@ python3.12 -m venv .venv
 
 启动后，浏览器会打开 [本机工作台](http://127.0.0.1:8780/)。使用期间请保留终端窗口，按 `Ctrl+C` 停止服务。
 
-下次只需运行对应平台的最后一条命令。Windows 也可以双击 [启动研析.cmd](启动研析.cmd)，macOS 可以双击 [启动研析.command](启动研析.command)。
+下次只需运行对应平台的最后一条命令。也可以打开 [scripts 目录](scripts/)，Windows 双击 [启动研析.cmd](scripts/启动研析.cmd)，macOS 双击 [启动研析.command](scripts/启动研析.command)。
+
+**从旧版更新**时，已有的 `data/`、`config/local.json` 和 `config/papers.csv` 留在原处即可。用过桌面快捷方式的用户，请将它指向 `scripts/` 下的新位置。
 
 ## 试读一篇论文
 

@@ -1,3 +1,2 @@
--r requirements.txt
-pytest>=8,<10
-PyYAML>=6,<7
+# Compatibility entry point for standalone reader installations.
+-r ../../requirements-dev.txt

@@ -1,4 +1,4 @@
-"""Run with python tests/profile_browser.py. Uses temporary data and offline Chrome."""
+"""Run with python tests/browser/profile_browser.py. Uses temporary data and offline Chrome."""
 import base64
 import json
 import os

@@ -1,7 +1,7 @@
 function startupHint() {
   const platform = navigator.userAgentData?.platform || navigator.platform || "";
-  if (/^Win/i.test(platform)) return "请双击项目目录里的「启动研析.cmd」，保留启动窗口，再重试。";
-  if (/^Mac/i.test(platform)) return "请双击项目目录里的「启动研析.command」，保留启动窗口，再重试。";
+  if (/^Win/i.test(platform)) return "请双击项目的 scripts 目录里的「启动研析.cmd」，保留启动窗口，再重试。";
+  if (/^Mac/i.test(platform)) return "请双击项目的 scripts 目录里的「启动研析.command」，保留启动窗口，再重试。";
   return "请在项目目录运行 .venv/bin/python -m backend.workbench --open 后重试。";
 }
 

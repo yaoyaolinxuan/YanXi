@@ -1,6 +1,7 @@
 * text=auto
+*.command text eol=lf
 *.cmd text eol=crlf
+*.woff2 binary
 *.pdf binary
 *.webp binary
 *.png binary
-/demo/**/*.zip binary

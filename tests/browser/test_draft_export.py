@@ -11,13 +11,14 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-WEB = ROOT / "frontend" / "library"
+ROOT = Path(__file__).resolve().parents[2]
+WEB = ROOT / "frontend" / "library" / "js"
 try:
     import websocket
-    from writer_cdp import browser, wait
 except ImportError:
     websocket = None
+else:
+    from writer_cdp import browser, wait
 
 BROWSER = next((str(p) for p in (
     os.environ.get("CHROME"), os.environ.get("CHROME_BIN"), shutil.which("chromium"), shutil.which("google-chrome"),
@@ -59,7 +60,7 @@ class SerializationTests(unittest.TestCase):
             (workspace / "package.json").write_text('{"type":"module"}', encoding="utf-8")
             for name in ("draft-serialize.js", "formula.js"):
                 shutil.copyfile(WEB / name, workspace / name)
-            test = (ROOT / "tests" / "draft_conversion.mjs").read_text(encoding="utf-8")
+            test = (ROOT / "tests" / "frontend" / "draft_conversion.mjs").read_text(encoding="utf-8")
             code = "const snapshot=" + json.dumps(fixture()) + ";\n" + test
             run = subprocess.run(["node", "--input-type=module"], cwd=root, input=code, encoding="utf-8",
                                  capture_output=True, timeout=20)
