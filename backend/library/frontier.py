@@ -117,6 +117,10 @@ def _openalex_paper(work, now):
                 impact="已发表", signal=OA if count is None else f"{OA} · 被引 {count} 次", signal_url=work["id"])
     if arxiv_id:
         item["preprint_month"] = f"20{arxiv_id[:2]}-{arxiv_id[2:4]}"
+    if primary.get("type") == "journal":
+        item["publication_type"] = "article"
+    elif primary.get("type") == "conference":
+        item["publication_type"] = "inproceedings"
     return item
 
 
@@ -133,6 +137,9 @@ def _crossref_paper(work, now):
     venue = _text((work.get("container-title") or [""])[0]) or _text(work.get("publisher")) or CROSSREF
     item.update(source_name=CROSSREF, venue=venue, topic=venue, date_label="发表", impact="已发表",
                 signal=CROSSREF, signal_url="https://api.crossref.org/works/" + quote(item["doi"], safe="/"))
+    types = {"journal-article": "article", "proceedings-article": "inproceedings", "book": "book"}
+    if work.get("type") in types:
+        item["publication_type"] = types[work["type"]]
     return item
 
 
@@ -171,7 +178,7 @@ def _fetch(source, now, keywords):
         return _preprints(now, keywords) if keywords else []
     if source == CROSSREF:
         params = {"filter": f"from-pub-date:{start},until-pub-date:{now.date()},has-abstract:true",
-                  "rows": 36, "select": "DOI,title,author,published,abstract,container-title,publisher"}
+                  "rows": 36, "select": "DOI,title,author,published,abstract,container-title,publisher,type"}
         if keywords:
             params["query.bibliographic"] = " ".join(keywords)
         else:

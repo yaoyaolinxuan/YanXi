@@ -5,7 +5,7 @@ import json
 import logging
 import re
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -174,7 +174,7 @@ def fulltext(db, paper_id):
 
 def _official_sources(paper):
     sources = []
-    arxiv_id = paper["arxiv_id"]
+    arxiv_id = catalog.arxiv_id_for(paper)
     forum_id = paper["openreview_forum"]
     if arxiv_id and catalog.ARXIV_ID.fullmatch(arxiv_id):
         sources.append(("arxiv", f"https://arxiv.org/pdf/{arxiv_id}", arxiv_id.replace("/", "-") + ".pdf"))
@@ -190,6 +190,8 @@ def _active_task(db, kind, paper_id, document_id=None):
         """, (kind,)).fetchall()
     for candidate in candidates:
         payload = json.loads(candidate["payload"])
+        if payload.get("batch"):
+            continue  # A single upload may replace an attachment. A batch never may.
         if payload["paper_id"] == paper_id and payload.get("document_id") == document_id:
             task = jobs.get_task(db, candidate["id"])
             if task and task["status"] not in jobs.TERMINAL:
@@ -208,8 +210,10 @@ def enqueue_fetch(db, paper_id):
         return task
 
 
-def enqueue_import(db, data, *, filename, paper_id=None):
+def enqueue_import(db, data, *, filename, paper_id=None, batch=False):
     db = Path(db).resolve()
+    if batch and paper_id is not None:
+        raise catalog.CatalogProblem(400, "batch_target", "批量导入不能指定要替换的论文。")
     if not 0 < len(data) <= MAX_PDF_BYTES:
         raise catalog.CatalogProblem(413, "pdf_size", "PDF 文件为空或超过 50 MiB 上限。")
     if not has_pdf_header(data):
@@ -218,8 +222,11 @@ def enqueue_import(db, data, *, filename, paper_id=None):
     if paper_id is not None:
         catalog.get_paper(db, paper_id)
     payload = {"paper_id": paper_id, "document_id": document_id, "filename": clean_filename(filename)}
+    if batch:
+        payload["batch"] = True
     with _queue_lock:
-        task = _active_task(db, IMPORT, paper_id, document_id)
+        # Each file gets its own outcome, even when two batches upload identical bytes.
+        task = None if batch else _active_task(db, IMPORT, paper_id, document_id)
         if task is None:
             incoming = None
             try:
@@ -329,19 +336,22 @@ def _import(db, payload, report):
             data = incoming.read_bytes()
             if hashlib.sha256(data).hexdigest() != document_id:
                 raise catalog.CatalogProblem(422, "upload_changed", "上传的原件已变更，请重新上传。")
-        return _attach(db, paper_id, document_id, data, _source("upload", payload["filename"]), report)
+        return _attach(db, paper_id, document_id, data, _source("upload", payload["filename"]), report,
+                       batch=payload.get("batch", False))
     finally:
         if incoming is not None:
             incoming.unlink(missing_ok=True)
 
 
-def _render_and_publish(db, document_id, data, report, *, expected_arxiv_id=None):
+@contextmanager
+def _staged_pdf(db, document_id, data, report, *, expected_arxiv_id=None):
     target = _storage(db) / document_id
     target.parent.mkdir(parents=True, exist_ok=True)
     report(30, "正在解析正文和目录。")
     with PDF_LOCK:
         if _artifact_ready(target):
-            return _manifest_for(db, document_id), True
+            yield _manifest_for(db, document_id), None
+            return
         with TemporaryDirectory(dir=target.parent) as directory:
             staging = Path(directory) / "assets"
             pages = staging / "pages"
@@ -350,22 +360,44 @@ def _render_and_publish(db, document_id, data, report, *, expected_arxiv_id=None
             source.write_bytes(data)
             manifest = render_pdf(source, pages, report, expected_arxiv_id=expected_arxiv_id)
             (staging / "fulltext.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
-            try:
-                staging.rename(target)
-            except OSError:
-                if not _artifact_ready(target):
-                    raise
-                return _manifest_for(db, document_id), True
-    return manifest, False
+            yield manifest, staging
 
 
-def _attach(db, paper_id, document_id, data, source, report):
+def _publish(db, document_id, staging):
+    target = _storage(db) / document_id
+    try:
+        staging.rename(target)
+    except OSError:
+        if not _artifact_ready(target):
+            raise
+        return False
+    return True
+
+
+def _render_and_publish(db, document_id, data, report, *, expected_arxiv_id=None):
+    with _staged_pdf(db, document_id, data, report, expected_arxiv_id=expected_arxiv_id) as (manifest, staging):
+        if staging is not None and not _publish(db, document_id, staging):
+            return _manifest_for(db, document_id), True
+        return manifest, staging is None
+
+
+def _attach(db, paper_id, document_id, data, source, report, *, batch=False):
     cached = _ready(db, document_id)
     if cached:
         manifest = _manifest_for(db, document_id)
+    elif batch:
+        # Render before taking the database write lock. Only publish if the
+        # association is safe, so rejected versions leave no PDF or page cache.
+        with _staged_pdf(db, document_id, data, report) as (manifest, staging):
+            return _link_document(db, paper_id, document_id, source, report, manifest,
+                                  cached=staging is None, batch=True, staging=staging)
     else:
-        expected_id = catalog.get_paper(db, paper_id)["arxiv_id"] if paper_id is not None else None
+        expected_id = catalog.arxiv_id_for(catalog.get_paper(db, paper_id)) if paper_id is not None else None
         manifest, cached = _render_and_publish(db, document_id, data, report, expected_arxiv_id=expected_id)
+    return _link_document(db, paper_id, document_id, source, report, manifest, cached=cached, batch=batch)
+
+
+def _link_document(db, paper_id, document_id, source, report, manifest, *, cached, batch, staging=None):
     detected_id = manifest["arxiv_id"]
     report(95, "正在更新论文目录。")
     with closing(_connect(db)) as connection, connection:
@@ -380,13 +412,34 @@ def _attach(db, paper_id, document_id, data, source, report):
                 WHERE f.document_id=? ORDER BY p.id LIKE 'local:%', p.id LIMIT 1
             """, (document_id,)).fetchone()
             if existing is not None:
-                return _result(existing["id"], document_id, manifest["page_count"], cached=True)
-            match = connection.execute("""
-                SELECT id FROM papers WHERE arxiv_id=?
-                ORDER BY id LIKE 'local:%', id LIMIT 1
-            """, (detected_id,)).fetchone()
+                if staging is not None:
+                    _publish(db, document_id, staging)
+                result = _result(existing["id"], document_id, manifest["page_count"], cached=True)
+                if batch:
+                    result["import_status"] = "duplicate"
+                return result
+            if batch:
+                # A CSV entry may only have an arXiv DOI. Check every alias for
+                # an existing attachment before linking the incoming batch file.
+                local_id = "local:" + document_id
+                candidates = connection.execute("""
+                    SELECT p.id, p.arxiv_id, p.doi, f.document_id
+                    FROM papers p LEFT JOIN paper_fulltext f ON f.paper_id=p.id
+                    WHERE p.id=? OR lower(p.arxiv_id) LIKE ? || '%'
+                       OR lower(p.doi) LIKE '10.48550/arxiv.' || ? || '%'
+                    ORDER BY f.document_id IS NULL, p.id LIKE 'local:%', p.id
+                """, (local_id, detected_id, detected_id))
+                match = next((p for p in candidates if p["id"] == local_id
+                              or catalog.arxiv_id_for(p) == detected_id), None)
+                if match and match["document_id"]:
+                    return {"paper_id": match["id"], "import_status": "conflict"}
+            else:
+                match = connection.execute("""
+                    SELECT id FROM papers WHERE arxiv_id=?
+                    ORDER BY id LIKE 'local:%', id LIMIT 1
+                """, (detected_id,)).fetchone()
             paper_id = match["id"] if match is not None else "local:" + document_id
-        paper = connection.execute("SELECT arxiv_id FROM papers WHERE id=?", (paper_id,)).fetchone()
+        paper = connection.execute("SELECT id, arxiv_id, doi FROM papers WHERE id=?", (paper_id,)).fetchone()
         if paper is None and paper_id == "local:" + document_id:
             short_name = Path(source["filename"]).stem.strip() or "上传论文"
             connection.execute("""
@@ -396,11 +449,16 @@ def _attach(db, paper_id, document_id, data, source, report):
         elif paper is None:
             raise catalog.CatalogProblem(404, "paper_not_found", "论文不存在。")
         else:
-            validate_arxiv_identity(paper["arxiv_id"], detected_id)
+            validate_arxiv_identity(catalog.arxiv_id_for(paper), detected_id)
+        if staging is not None:
+            cached = not _publish(db, document_id, staging)
         connection.execute("INSERT OR IGNORE INTO paper_documents(id,page_count) VALUES (?,?)",
                            (document_id, manifest["page_count"]))
         connection.execute("""
             INSERT INTO paper_fulltext(paper_id,document_id,source) VALUES (?,?,?)
             ON CONFLICT(paper_id) DO UPDATE SET document_id=excluded.document_id, source=excluded.source
         """, (paper_id, document_id, json.dumps(source, ensure_ascii=False)))
-    return _result(paper_id, document_id, manifest["page_count"], cached=cached)
+    result = _result(paper_id, document_id, manifest["page_count"], cached=cached)
+    if batch:
+        result["import_status"] = "imported"
+    return result

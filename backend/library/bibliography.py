@@ -4,7 +4,7 @@ import json
 import re
 from contextlib import closing
 
-from . import discovery, init_catalog
+from . import discovery, frontier, init_catalog, publication
 from .materials import Problem
 
 
@@ -82,16 +82,30 @@ def _catalog_entry(db, pid):
         venue = ""
         if title == paper.get("short_name"):
             title = ""
-    # Venue names alone do not reliably distinguish journals and conferences.
-    kind = "misc"
-    entry = dict(type=kind, title=title or "", authors=authors or [], year=paper.get("year") or None,
-                 venue=venue, doi=paper.get("doi") or "", arxiv_id=paper.get("arxiv_id") or "")
-    sources = {key: source for key in FIELDS if entry[key]}
+    entry = dict(title=title or "", authors=authors or [], year=paper.get("year") or None,
+                 venue=venue, doi=paper.get("doi") or "",
+                 arxiv_id=paper.get("arxiv_id") or init_catalog.arxiv_id_for(paper) or "")
+    sources = {key: source for key in FIELDS if entry.get(key)}
     if authors:
         sources["authors"] = "openalex"
-    if kind == "misc":
-        sources.pop("type")
-    return entry, sources, work.get("matches_catalog"), paper.get("source_url")
+    return entry, sources, work.get("matches_catalog"), paper
+
+
+def _discovered_authors(conn, pid, arxiv_id):
+    """Accept only author lists attached to a verified source for this exact identifier."""
+    row = conn.execute("SELECT source_url, authors FROM paper_discovery WHERE paper_id=?", (pid,)).fetchone()
+    if not row or not init_catalog.ARXIV_ID.fullmatch(arxiv_id):
+        return None
+    origin = {"https://arxiv.org/abs/" + arxiv_id: "arxiv",
+              "https://api.datacite.org/dois/10.48550/arxiv." + arxiv_id: "datacite"}.get(row["source_url"])
+    if not origin:
+        return None
+    try:
+        names = json.loads(row["authors"])
+        _check_fields({"authors": names})
+    except (TypeError, ValueError):
+        return None
+    return (names, origin) if names else None
 
 
 def _get_or_create(conn, pid):
@@ -111,7 +125,7 @@ def route(db, method, rest, data):
     if len(rest) != 1 or method not in {"GET", "PATCH"}:
         raise Problem(404, "not_found", "题录接口不存在。")
     pid = rest[0]
-    entry, sources, matches, source_url = _catalog_entry(db, pid)
+    entry, sources, matches, paper = _catalog_entry(db, pid)
     with closing(init_catalog._connect(db)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         row = _get_or_create(conn, pid)
@@ -133,13 +147,25 @@ def route(db, method, rest, data):
             revision += 1
             conn.execute("UPDATE bibliography SET corrections=?, revision=? WHERE source_id=?",
                          (json.dumps(corrections, ensure_ascii=False), revision, pid))
+        if (not entry["authors"] and "authors" not in corrections and matches is not False
+                and entry["arxiv_id"] and corrections.get("arxiv_id", entry["arxiv_id"]) == entry["arxiv_id"]):
+            saved = _discovered_authors(conn, pid, entry["arxiv_id"])
+            if saved:
+                entry["authors"], sources["authors"] = saved
     entry.update(corrections)
     sources.update({key: "user" for key in corrections})
+    if "type" not in corrections:
+        record = frontier._cached(db, pid) if paper.get("doi") or paper.get("openalex_id") else None
+        kind = publication.classify(entry["venue"], paper, record)
+        # BibTeX uses @misc with eprint/archivePrefix for preprints.
+        entry["type"] = kind if kind in TYPES else "misc"
+        if entry["type"] != "misc":
+            sources["type"] = sources["venue"]
     missing = [key for key in ("title", "authors", "year", "venue") if not entry[key]]
     if "type" not in sources:
         missing.append("type")
     return 200, dict(paper_id=pid, citekey=row["citekey"], entry=entry, revision=revision,
-                     missing=missing, sources=sources, matches_catalog=matches, source_url=source_url)
+                     missing=missing, sources=sources, matches_catalog=matches, source_url=paper.get("source_url"))
 
 
 # Keep this positive list in sync with formula.js. The client also parses the

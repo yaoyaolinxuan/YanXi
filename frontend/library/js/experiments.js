@@ -598,7 +598,7 @@ export function mountExperiments({root,sidebar,getDraft,save,insertBlock,openFlo
       else location.hash = hash;
     }
 
-    const title = group(el("h1","研究数据"),group(link("返回写作台","#write","button"),
+    const title = group(el("h1","实验台"),group(link("返回写作台","#write","button"),
       button("导入研究数据", () => openImport(null,imported),"primary")));
     title.classList.add("exp-title");
     const contextBar = el("div",undefined,"exp-context");

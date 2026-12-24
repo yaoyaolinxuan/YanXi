@@ -10,11 +10,23 @@
 <link rel="stylesheet" href="/material-tools.css"><link rel="stylesheet" href="/bibliography.css">
 <link rel="stylesheet" href="/writing-body.css">
 <link rel="stylesheet" href="/paper-graph.css"><link rel="stylesheet" href="/frontier.css"><link rel="stylesheet" href="/model-settings.css">
-<link rel="stylesheet" href="/reading/research.css"></head>
+<link rel="stylesheet" href="/reading/research.css">
+<link rel="stylesheet" href="/paper-intake.css">
+<link rel="stylesheet" href="/overview.css"></head>
 <body>
-<header><div class="top">
+<header class="workbench-header"><div class="top">
 <div class="masthead">
-  <a class="brand" href="#source"><span class="mark" aria-hidden="true">研</span>研析</a>
+  <a class="brand" href="#overview">研析 <span class="profile-label">｜ 计算机</span></a>
+</div>
+<nav aria-label="工作区">
+  <div class="nav-links">
+    <a href="#overview">总览</a><a href="#frontier">科研前沿</a><a href="#source">阅读工作台</a><a href="#papers">论文库</a>
+    <a href="#experiments">实验台</a><a href="#write">写作台</a><a href="#components">组件库</a><a href="#library">素材库</a>
+  </div>
+  <div class="nav-options">
+  <details name="workspace-options">
+    <summary aria-label="页面显示设置" title="字号、线条与配色">显示</summary>
+    <div class="nav-popover">
   <div id="appearance" role="group" aria-label="页面显示设置">
     <div role="group" aria-label="正文字号">
       <button type="button" data-font-size="s" aria-label="小号字" title="小号字">小</button>
@@ -30,13 +42,75 @@
       <button type="button" data-color="night" title="夜间" aria-label="夜间"><span data-theme="night"></span></button>
     </div>
   </div>
-</div>
-<nav aria-label="工作区"><a href="#frontier">科研前沿</a><a href="#source">阅读工作台</a><a href="#papers">论文库</a><a href="#components">组件库</a><a href="#library">素材库</a><a href="#write">写作台</a><a href="#profile">研究设置</a><a id="settings-link" href="#settings">模型设置</a></nav></div></header>
+    </div>
+  </details>
+  <details name="workspace-options">
+    <summary>设置</summary>
+    <div class="nav-popover"><a href="#profile">研究设置</a><a id="settings-link" href="#settings">模型设置</a></div>
+  </details>
+  </div>
+</nav></div></header>
 <main>
 <p id="startup-error" role="alert" hidden>工作台未能完整加载。请确认本地服务已启动，再试一次。 <button type="button">刷新页面</button></p>
-<section id="source" aria-label="阅读工作台">
+<section id="overview" aria-label="工作总览">
+  <div class="ov-hero">
+    <div class="ov-intro">
+      <time></time>
+      <h1>科研工作总览</h1>
+      <form id="overview-search" role="search" aria-label="搜索本地论文库">
+        <div class="ov-query">
+          <input type="search" aria-label="搜索论文库" placeholder="论文标题、简称或编号" maxlength="300">
+          <button type="submit">查找</button>
+        </div>
+        <button type="button" class="primary" data-intake="arxiv" aria-haspopup="dialog">检索 arXiv</button>
+        <button type="button" data-intake="batch" aria-haspopup="dialog">批量导入</button>
+      </form>
+    </div>
+    <div class="ov-stats">
+      <a href="#papers?scope=all&amp;q=" data-store="papers" title="仅统计已入库论文，点击进入论文库"><span>已入库</span><strong data-count="papers">—</strong> 篇</a>
+      <a href="#papers?scope=all&amp;status=to_read" data-status="to_read"><span>待读</span><strong data-count="to_read">—</strong> 篇</a>
+      <a href="#papers?scope=all&amp;status=deep_read" data-status="deep_read"><span>已精读</span><strong data-count="deep_read">—</strong> 篇</a>
+    </div>
+  </div>
+  <p id="overview-error" role="alert" hidden></p>
+  <section class="ov-workflow" aria-labelledby="ov-flow-heading">
+    <div class="ov-heading">
+      <h2 id="ov-flow-heading">科研工作流程</h2>
+      <span id="ov-jobs" role="status"></span>
+      <button type="button" id="overview-refresh">刷新</button>
+    </div>
+    <ol>
+      <li><a href="#frontier"><strong>发现论文</strong><span id="ov-frontier-time">浏览科研前沿</span></a></li>
+      <li><a href="#source"><strong>阅读论文</strong><span><b data-count="fulltext">—</b> 篇已有全文</span></a></li>
+      <li><a href="#source?mode=original"><strong>摘选与提取</strong><span><b data-count="materials">—</b> 条素材 · <b data-count="components">—</b> 个组件</span></a></li>
+      <li><a href="#experiments"><strong>实验分析</strong><span><b data-count="experiments">—</b> 项实验</span></a></li>
+      <li><a href="#write"><strong>论文写作</strong><span><b data-count="drafts">—</b> 份草稿</span></a></li>
+    </ol>
+  </section>
+  <div class="ov-activity">
+    <section id="overview-graph" aria-label="论文知识图谱">
+      <div class="pg-loading" role="status">正在整理论文关联…</div>
+    </section>
+    <section class="ov-work" aria-labelledby="ov-work-heading">
+      <div class="ov-heading"><h2 id="ov-work-heading">最近工作</h2>
+        <div class="ov-tabs" role="group" aria-label="最近工作分类">
+          <button type="button" data-feed="papers" aria-pressed="true">最近入库</button>
+          <button type="button" data-feed="experiments" aria-pressed="false">实验进展</button>
+          <button type="button" data-feed="drafts" aria-pressed="false">写作草稿</button>
+          <button type="button" data-feed="frontier" aria-pressed="false">前沿推荐</button>
+        </div>
+      </div>
+      <div id="ov-recent" aria-live="polite"></div>
+    </section>
+  </div>
+</section>
+<section id="source" aria-label="阅读工作台" hidden>
   <div id="reading-modes" class="reading-modes" role="navigation" aria-label="阅读模式" hidden>
     <a data-mode="reading" href="#source">精读与问答</a><a data-mode="original" href="#source?mode=original">原文与素材</a>
+    <div class="intake-actions">
+      <button type="button" data-intake="arxiv" aria-haspopup="dialog">检索 arXiv</button>
+      <button type="button" data-intake="batch" aria-haspopup="dialog">批量导入</button>
+    </div>
     <div id="reading-tools" class="reading-tools" role="group" aria-label="原文工具" hidden>
       <a data-tool="methods">提取方法组件</a><a data-tool="figures">套用此图版式</a>
       <a data-tool="outline">用这个结构开篇</a><a data-tool="paper_outline">按全文结构建提纲</a>
@@ -80,10 +154,27 @@
 </section>
 <section id="papers" hidden aria-label="论文库">
 <div class="catalog-head"><div class="catalog-filters"><h1>论文库</h1>
-<p class="label">全部论文</p>
+<div class="label">全部论文
+  <div class="intake-actions">
+    <button type="button" data-intake="arxiv" aria-haspopup="dialog">检索 arXiv</button>
+    <button type="button" data-intake="batch" aria-haspopup="dialog">批量导入</button>
+  </div>
+</div>
 <div class="toolbar paper-tools">
 <label class="field">检索论文<input id="paper-query" type="search" placeholder="论文名、简称或编号"></label>
 <label class="field">阅读状态<select id="paper-status-filter"></select></label>
+<label class="field">文献类型<select id="paper-type"><option value="">全部类型</option>
+<option value="article">期刊论文</option><option value="inproceedings">会议论文</option>
+<option value="preprint">预印本</option><option value="book">书籍</option><option value="misc">其他 / 待核对</option></select></label>
+<label class="field">数据来源<select id="paper-source"><option value="">全部来源</option>
+<option value="arxiv">arXiv</option><option value="openalex">OpenAlex</option>
+<option value="crossref">Crossref</option><option value="openreview">OpenReview</option><option value="local">本地上传</option><option value="other">其他</option></select></label>
+<label class="field">期刊或会议名称<input id="paper-venue" type="search" placeholder="输入名称或简称"></label>
+<div class="paper-years" role="group" aria-label="发表年份">
+  <label class="field">起始年<input id="paper-from" type="text" inputmode="numeric" maxlength="4" placeholder="不限"></label>
+  <label class="field">截止年<input id="paper-to" type="text" inputmode="numeric" maxlength="4" placeholder="不限"></label>
+</div>
+<button type="button" id="paper-clear" hidden>清除筛选</button>
 <label><input id="paper-classic" type="checkbox"> 只看经典</label></div>
 <div class="catalog-count"><p id="paper-count" role="status"></p><button id="paper-group" hidden></button></div>
 <p class="catalog-tip">从<a href="#frontier">科研前沿</a>加入待读，或在<a href="#source?mode=original">阅读工作台导入 PDF</a>。</p></div>
@@ -92,7 +183,7 @@
 <section id="components" hidden aria-label="组件库"></section>
 <section id="library" hidden><div class="crumb">工作区 <span>/</span> 素材库</div><h1>素材库</h1>
 <div class="toolbar"><label class="search">查找素材<input id="library-query" type="search" placeholder="输入论文名、图号或关键词"></label></div><div id="library-results" aria-live="polite"></div></section>
-<section id="experiments" aria-label="研究数据" hidden><div id="experiment-results"></div></section>
+<section id="experiments" aria-label="实验台 · 研究数据" hidden><div id="experiment-results"></div></section>
 <section id="write" aria-label="写作台" hidden>
  <div id="draft-home">
    <div class="workspace-title draft-heading"><div><p class="label">草稿库</p><h1>今天我们写什么？</h1></div>
@@ -146,6 +237,39 @@
  <datalist id="draft-venues"></datalist>
 </section>
 </main>
+<dialog id="arxiv-dialog" class="intake-dialog" aria-labelledby="arxiv-title">
+  <div class="actions"><h2 id="arxiv-title">检索 arXiv</h2><button type="button" data-close>关闭</button></div>
+  <form id="arxiv-search">
+    <select id="arxiv-field" aria-label="检索字段">
+      <option value="">综合</option><option value="ti:">标题</option><option value="au:">作者</option>
+    </select>
+    <input id="arxiv-query" type="search" aria-label="arXiv 检索词" placeholder="关键词、arXiv 编号或链接" maxlength="200" required autofocus>
+    <select id="arxiv-sort" aria-label="排序方式">
+      <option value="relevance">相关性</option><option value="newest">最新发表</option>
+    </select>
+    <button class="primary" type="submit">检索</button>
+  </form>
+  <p id="arxiv-notice" role="status">可输入关键词、arXiv 编号或论文链接，默认检索最新版本。arXiv 暂不可用时会用同一检索词查询 DataCite。</p>
+  <div id="arxiv-results"></div>
+  <div id="arxiv-pages" hidden>
+    <button type="button" id="arxiv-prev">上一页</button><span></span><button type="button" id="arxiv-next">下一页</button>
+  </div>
+</dialog>
+<dialog id="batch-dialog" class="intake-dialog" aria-labelledby="batch-title">
+  <div class="actions"><h2 id="batch-title">批量导入本地论文</h2><button type="button" data-close>关闭</button></div>
+  <p class="intake-hint">可多选 PDF，或扫描文件夹及子文件夹。每篇最多 50 MiB。仅保存到本机，不自动生成精读。重复文件会跳过，版本冲突时保留库中原件。</p>
+  <div class="batch-controls">
+    <input id="batch-files" type="file" multiple accept=".pdf,application/pdf" hidden>
+    <input id="batch-folder" type="file" multiple webkitdirectory hidden>
+    <button type="button" data-pick="batch-files">选择 PDF</button>
+    <button type="button" data-pick="batch-folder">选择文件夹</button>
+    <button type="button" class="primary" id="batch-start" disabled>开始导入</button>
+    <button type="button" id="batch-stop" hidden>处理完当前篇后停止</button>
+  </div>
+  <p id="batch-notice" role="status">选择后可预览文件清单。</p>
+  <progress id="batch-progress" aria-label="批量导入进度" hidden></progress>
+  <ol id="batch-list"></ol>
+</dialog>
 <dialog id="draft-dialog" aria-labelledby="draft-dialog-title"><div class="actions"><h2 id="draft-dialog-title"></h2><form method="dialog"><button>关闭</button></form></div>
    <div id="draft-dialog-body"></div><p id="draft-dialog-error" role="alert"></p>
  </dialog>

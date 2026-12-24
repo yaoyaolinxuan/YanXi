@@ -4,10 +4,6 @@ const $ = selector => root.querySelector(selector);
 const lines = input => input.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
 
 function buildSettings() {
-  const name = document.createElement("span");
-  name.className = "profile-label";
-  name.textContent = current.name;
-  document.querySelector(".brand").after(name);
   document.getElementById("draft-venues").replaceChildren(...[...new Set([
     ...current.venues, ...current.deadlines.map(d => d.name)
   ])].map(value => new Option(value, value)));

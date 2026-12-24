@@ -153,7 +153,7 @@
 }
 
 /* Graph controls and legend */
-:is(#paper-graph, #reading-graph) { container-type: inline-size; min-width: 0; }
+:is(#paper-graph, #reading-graph, #overview-graph) { container-type: inline-size; min-width: 0; }
 .pg-loading { min-height: 270px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 14px; }
 .pg-widget {
   --pg-read: color-mix(in srgb, #308774 78%, var(--text));
@@ -212,12 +212,12 @@
 .pg-keys button[data-group=public]::before { background: transparent; border: 1.5px solid var(--dot); }
 .pg-keys b { font: 600 14px var(--serif-en); color: var(--text); font-variant-numeric: tabular-nums; }
 .pg-keys select { margin-left: auto; max-width: 42%; font-size: 14px; padding: 5px; }
-:is(#paper-graph,#reading-graph)[data-mode=topic] .pg-keys button:nth-child(n+4) { display: none; }
+:is(#paper-graph,#reading-graph,#overview-graph)[data-mode=topic] .pg-keys button:nth-child(n+4) { display: none; }
 @container(max-width: 620px) {
-  :is(#paper-graph,#reading-graph)[data-mode=topic] .pg-keys button:nth-child(n+3) { display: none; }
+  :is(#paper-graph,#reading-graph,#overview-graph)[data-mode=topic] .pg-keys button:nth-child(n+3) { display: none; }
 }
 @container(max-width: 480px) {
-  :is(#paper-graph,#reading-graph)[data-mode=topic] .pg-keys button:nth-child(n+2) { display: none; }
+  :is(#paper-graph,#reading-graph,#overview-graph)[data-mode=topic] .pg-keys button:nth-child(n+2) { display: none; }
   .pg-keys select { max-width: 54%; }
   .pg-widget > .pg-toolbar { gap: 4px; padding-inline: 8px; }
   .pg-widget > .pg-toolbar h2 { font-size: 15px; }
@@ -226,8 +226,8 @@
 }
 @container(max-width: 410px) {
   .pg-widget > .pg-keys { gap: 0 6px; padding-inline: 6px; }
-  #paper-graph[data-mode=group] .pg-keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #paper-graph[data-mode=group] .pg-foot { min-height: 88px; }
+  :is(#paper-graph,#overview-graph)[data-mode=group] .pg-keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :is(#paper-graph,#overview-graph)[data-mode=group] .pg-foot { min-height: 88px; }
 }
 @container(max-width: 319px) {
   .pg-widget > .pg-toolbar .pg-modes { order: 1; flex: 1 0 100%; }

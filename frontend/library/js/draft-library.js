@@ -218,6 +218,7 @@ export function mountDraftLibrary({onOpen,onLeave,onMaterial,onExperiments,onEdi
           backup(s);
         }
         if (active===s) status.textContent="已保存";
+        window.dispatchEvent(new Event("draft-saved"));
         return true;
       } catch(error) { failed(s,error);return false; }
       finally { s.writing=null; }

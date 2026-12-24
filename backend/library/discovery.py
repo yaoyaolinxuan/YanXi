@@ -57,14 +57,15 @@ def _index(papers):
     return {key: p["id"] for p in papers for key in _keys(p)}
 
 
-def _existing(index, record):
-    return next((index[k] for k in _keys(record) if k in index), None)
+def _existing(index, record, *, match_title=True):
+    # Distinct preprints can share a title. Use identifiers for live search.
+    return next((index[k] for k in _keys(record) if (match_title or k[0] != "title") and k in index), None)
 
 
-def personal_ids(db, records):
+def personal_ids(db, records, *, match_title=True):
     """Map feed IDs to matching personal IDs, including papers previously imported as PDFs."""
     index = _index(init_catalog.list_papers(db))
-    return {row["id"]: pid for row in records if (pid := _existing(index, row))}
+    return {row["id"]: pid for row in records if (pid := _existing(index, row, match_title=match_title))}
 
 
 def personal_id(db, record):
@@ -139,14 +140,14 @@ def _save_work(conn, paper, record):
                                     {"work": work, "source_url": API + work_id, "fetched_at": timestamp})
 
 
-def add_paper(db, record):
+def add_paper(db, record, *, match_title=True):
     """Only call with a server-resolved snapshot/feed record. No network or PDF I/O."""
     if not isinstance(record, dict) or not isinstance(record.get("id"), str):
         raise init_catalog.CatalogProblem(404, "paper_not_found", "没有找到对应的推荐论文。")
     with closing(init_catalog._connect(db)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
         index = _index(init_catalog._paper_dict(r) for r in conn.execute(init_catalog.PAPER_SELECT))
-        pid = _existing(index, record)
+        pid = _existing(index, record, match_title=match_title)
         if not pid:
             paper = _metadata(record)
             pid = paper["id"]
@@ -302,7 +303,7 @@ def list_all(db, *, status=None, is_classic=None, query=None):
             continue
         if is_classic is not None and p["is_classic"] != is_classic:
             continue
-        if needle and not any(needle in p[k].casefold() for k in ("id", "short_name", "title", "venue", "topic")):
+        if not init_catalog.matches_query(p, needle):
             continue
         for k in ("abstract", "abstract_source", "abstract_url", "work_title", "work_url", "referenced_works"):
             p.pop(k, None)

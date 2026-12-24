@@ -692,11 +692,14 @@ $("#question-form").addEventListener("submit", async (event) => {
   }
 });
 
+let libraryVersion = 0;
 async function loadLibrary() {
+  const version = ++libraryVersion;
   const [papers, available, cards] = await Promise.all([
     api("/papers"), api("/reviews/availability").catch(() => null),
     import("./research.js").catch(() => null),
   ]);
+  if (version !== libraryVersion) return;
   const readable = papers.filter((p) => p.has_fulltext || p.block_count > 0);
   const reviewed = papers.filter((p) => available?.[p.id]?.count > 0);
   const visible = reviewView ? reviewed : readable;
@@ -793,6 +796,14 @@ $("#prepare-reading").addEventListener("click", async event => {
     button.disabled = false;
   }
 });
+
+if (embedded && !paperId) {
+  window.addEventListener("message", event => {
+    if (event.origin === location.origin && event.source === parent && event.data?.type === "reading-library-changed") {
+      loadLibrary().catch(error => toast(error.message));
+    }
+  });
+}
 
 // 浏览器从历史缓存恢复列表时，详情页可能刚刚完成审稿整理。
 window.addEventListener("pageshow", (event) => {

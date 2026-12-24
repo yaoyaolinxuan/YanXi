@@ -274,7 +274,7 @@ export function mountFrontier(root) {
     notice.textContent=[scope,summary,feed.notice].filter(Boolean).join("　");
   }
 
-  async function load(update=false){
+  async function load(update=false, focusId=null){
     if(refresh.disabled)return;
     const keywords=query.value.split(/[,，;；、]/).map(x=>x.trim()).filter(Boolean);
     if(update && (keywords.length>12 || keywords.some(k=>k.length>80))){
@@ -319,6 +319,11 @@ export function mountFrontier(root) {
       render();
       report(feed,update,stamp.hidden?null:date);
       if(!kept)notice.append("　暂时无法读取收藏的灵感。");
+      if(focusId && !root.hidden && new URLSearchParams(location.hash.split("?")[1]).get("paper")===focusId){
+        const match=feed.items.find(item=>item.id===focusId);
+        if(match)detail(match);
+        else notice.append("　推荐列表已更新，这篇论文已不在本期。");
+      }
     }catch(error){
       notice.dataset.state="failed";
       const reason=controller.signal.aborted?"请求超时，请稍后重试。":
@@ -338,10 +343,10 @@ export function mountFrontier(root) {
     if(!document.hidden&&!root.hidden&&!modal.open&&window.scrollY<100&&Date.now()-lastRead>300000)load();
   });
   return {
-    open(){
+    open(focusId){
       if(!$(".fr-cover svg")) $(".fr-cover").append(waveCover());
       window.scrollTo(0,0);
-      load();
+      load(false,focusId);
     },
     close(){if(modal.open)modal.close();},
   };

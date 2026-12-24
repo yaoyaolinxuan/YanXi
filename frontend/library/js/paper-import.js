@@ -44,10 +44,11 @@ export async function waitForTask(response, report, isCurrent = () => true) {
   return null;
 }
 
-export async function uploadPDF(file, paperId) {
+export async function uploadPDF(file, paperId, {batch = false} = {}) {
   const query = new URLSearchParams({filename: file.name});
   if (paperId) query.set("paper_id", paperId);
-  const response = await localFetch("/api/library/import?" + query, {
+  const endpoint = batch ? "/api/library/import/batch" : "/api/library/import";
+  const response = await localFetch(endpoint + "?" + query, {
     method: "POST", headers: {"Content-Type": "application/pdf"}, body: file,
   });
   const data = await response.json().catch(() => null);
@@ -55,6 +56,43 @@ export async function uploadPDF(file, paperId) {
     throw new Error(data?.error?.message || "无法上传 PDF，请重试。");
   }
   return data;
+}
+
+const batchMessages = {
+  imported: "已导入论文库。",
+  duplicate: "与库中 PDF 内容相同，已跳过。",
+  conflict: "同一论文已有不同版本，已保留库中原件。",
+};
+
+export async function importPDFBatch(files, onUpdate, shouldStop = () => false) {
+  const results = [];
+  for (const [index, file] of Array.from(files).entries()) {
+    // An accepted job persists independently. Finish tracking it before stopping.
+    if (shouldStop()) break;
+    const report = message => onUpdate({index, file, status: "running", message, paperId: null});
+    let outcome;
+    try {
+      if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
+        throw new Error("请选择 PDF 文件。");
+      }
+      if (!file.size || file.size > 50 * 1024 * 1024) {
+        throw new Error("PDF 文件为空或超过 50 MiB 上限。");
+      }
+      report("正在上传…");
+      const task = await uploadPDF(file, null, {batch: true});
+      const result = await waitForTask(task, report);
+      const status = result?.import_status;
+      if (!result?.paper_id || !Object.hasOwn(batchMessages, status)) {
+        throw new Error("未收到导入结果，请检查论文库后重试。");
+      }
+      outcome = {index, file, status, message: batchMessages[status], paperId: result.paper_id};
+    } catch (error) {
+      outcome = {index, file, status: "failed", message: error.message || "导入失败。", paperId: null};
+    }
+    results.push(outcome);
+    onUpdate(outcome);
+  }
+  return results;
 }
 
 export function pdfImportButton({label, paperId, isCurrent = () => true, start, done, failed}) {

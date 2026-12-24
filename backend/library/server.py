@@ -21,7 +21,7 @@ from .init_catalog import DB, ROOT
 from .materials import Problem, collect, initialize, material, preview, search
 from .flower import render_flower
 from .static_assets import FILES
-from . import figure_library, paper_store
+from . import arxiv_search, figure_library, overview, paper_pdf, paper_store, publication
 
 
 CHART_START = {"title": "分组比较（示例）", "csv": "dataset,variant,score\nA,X,4\nA,Y,7\nB,X,6\nB,Y,3\nC,X,2\nC,Y,5",
@@ -72,7 +72,9 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(422, "invalid_input", "请求体应为 JSON 对象。")
         return data
 
-    def import_pdf(self, params):
+    def import_pdf(self, params, *, batch=False):
+        if batch and "paper_id" in params:
+            raise Problem(422, "batch_attachment", "批量导入不能指定要替换的论文。")
         if self.headers.get_content_type() not in ("application/pdf", "application/octet-stream"):
             raise Problem(415, "pdf_required", "请上传 PDF 文件。")
         try:
@@ -85,7 +87,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(data) != size:
             raise Problem(400, "incomplete_upload", "文件传输不完整，请重试。")
         task = paper_store.enqueue_import(self.server.db, data, filename=params.get("filename","paper.pdf"),
-                                         paper_id=params.get("paper_id"))
+                                         paper_id=params.get("paper_id"), batch=batch)
         self.output(202, dict(task, task_id=task["id"]))
 
     def dispatch(self, method):
@@ -120,8 +122,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.task_response(path, params)
                 return
             parts = [unquote(p) for p in path.strip("/").split("/")]
-            if path == "/api/library/import" and method == "POST":
-                self.import_pdf(params)
+            if path in ("/api/library/import", "/api/library/import/batch") and method == "POST":
+                self.import_pdf(params, batch=path.endswith("/batch"))
+                return
+            if path == "/api/library/arxiv/pdf" and method == "GET":
+                # The standalone download must never attach or save a paper.
+                identifier = catalog._normalize_arxiv(params.get("id"))
+                pdf, _, _ = paper_pdf.download_pdf("https://arxiv.org/pdf/" + identifier)
+                self.send_bytes(200, "application/pdf", pdf)
                 return
             if method == "GET" and parts[:3] == ["api","library","documents"]:
                 if len(parts) == 5 and parts[4] == "paper.pdf":
@@ -211,10 +219,14 @@ class Handler(BaseHTTPRequestHandler):
         if not parts:
             raise Problem(404, "not_found", "接口不存在。")
         resource, *rest = parts
+        if resource == "overview" and not rest and method == "GET":
+            return 200, overview.snapshot(db)
         if resource == "graph" and not rest and method == "GET":
             return 200, paper_graph.build_graph(db, include_public=params.get("scope")=="all")
         if resource == "frontier":
             return insights.route(db, method, rest, data, models=self.server.models)
+        if resource == "arxiv":
+            return arxiv_search.route(db, method, rest, params, data)
         if resource == "recommendations" and not rest and method == "POST":
             row = insights.resolve(db, data.get("id"), data.get("origin","catalog"))
             return 200, discovery.add_paper(db, row)
@@ -229,6 +241,8 @@ class Handler(BaseHTTPRequestHandler):
                 classic = bool_param(params.get("is_classic"))
                 find = discovery.list_all if params.get("scope")=="all" else catalog.list_papers
                 papers = find(db, status=params.get("status"), is_classic=classic, query=params.get("q"))
+                publication.enrich(db, papers)
+                papers = publication.filter_papers(papers, params)
                 available = paper_store.available_paper_ids(db)
                 for paper in papers:
                     paper["has_fulltext"] = paper["id"] in available
@@ -237,7 +251,9 @@ class Handler(BaseHTTPRequestHandler):
                 return catalog.upsert_paper(db, data)
             if len(rest) == 1:
                 if method == "GET":
-                    return 200, dict(catalog.get_paper(db,rest[0]), has_fulltext=paper_store.has_fulltext(db,rest[0]))
+                    paper = catalog.get_paper(db, rest[0])
+                    return 200, dict(paper, has_fulltext=paper_store.has_fulltext(db, rest[0]),
+                                     can_fetch=bool(catalog.arxiv_id_for(paper) or paper["openreview_forum"]))
                 if method == "PATCH":
                     return 200, catalog.update_paper(db,rest[0],data)
                 if method == "DELETE":

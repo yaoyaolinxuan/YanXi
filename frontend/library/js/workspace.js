@@ -1,6 +1,7 @@
 import {bibliographyButton} from "./bibliography.js";
 import {localFetch} from "./local-api.js";
-import {api, element, safeLink} from "./library.js";
+import {api, element, safeLink, workspaceRoute} from "./library.js";
+import {mountOverview} from "./overview.js";
 import {attachMaterialCollector, collectButton, screenshotLink} from "./reader.js";
 import {mountFullReader} from "./full-reader.js";
 import {mountReadingHome} from "./reading-home.js";
@@ -11,6 +12,7 @@ import {addButton,paperLink} from "./discovery.js";
 import {mountFrontier} from "./frontier.js";
 import {mountModelSettings} from "./model-settings.js";
 import {pdfImportButton, taskProgress, waitForTask} from "./paper-import.js";
+import {mountIntake} from "./paper-intake.js";
 
 const $ = selector => document.querySelector(selector);
 mountModelSettings();
@@ -25,11 +27,25 @@ const readingHome = mountReadingHome(home, () => sourceVersion, statusControl);
 const registered = $("#registered-block");
 registered.classList.add("paper-reader");
 const states = {to_read:"待读", skimmed:"已略读", deep_read:"已精读", reread:"值得再读"};
+const overview = mountOverview($("#overview"), states);
 const refreshComponents = mountComponents($("#components"));
 const stateFilter = $("#paper-status-filter");
+const catalogFields = {
+  q:$("#paper-query"), status:stateFilter, publication_type:$("#paper-type"), source:$("#paper-source"),
+  venue:$("#paper-venue"), year_from:$("#paper-from"), year_to:$("#paper-to")
+};
+let filterTimer;
+const classicFilter = $("#paper-classic");
+const hasFilters = () => classicFilter.checked || Object.values(catalogFields).some(input => input.value.trim());
+function clearFilters() {
+  clearTimeout(filterTimer);
+  for (const field of Object.values(catalogFields)) field.value = "";
+  classicFilter.checked = false;
+}
 stateFilter.append(new Option("全部状态",""), ...stateOptions());
 let listVersion = 0;
 let catalogPapers = [];
+let catalogError = "";
 const frontier = mountFrontier($("#frontier"));
 const graph = mountPaperGraph($("#paper-graph"), renderPaperList, "all");
 $("#papers .catalog-count").append(researchBar());
@@ -167,23 +183,34 @@ function statusControl(paper, changed) {
 
 async function refreshPapers() {
   const version = ++listVersion;
-  const params = new URLSearchParams({q:$("#paper-query").value,status:stateFilter.value,scope:"all"});
-  if ($("#paper-classic").checked) params.set("is_classic","true");
+  const params = new URLSearchParams({scope:"all"});
+  for (const [key, input] of Object.entries(catalogFields)) {
+    if (input.value.trim()) params.set(key, input.value.trim());
+  }
+  if (classicFilter.checked) params.set("is_classic","true");
+  $("#paper-clear").hidden = !hasFilters();
   try {
     const {papers} = await api("/api/library/papers?"+params);
     if (listVersion !== version) return;
+    catalogError = "";
     catalogPapers = papers;
     graph.setMatches(papers);
     renderPaperList();
-  } catch (error) {if (listVersion === version) $("#paper-count").textContent = error.message;}
+  } catch (error) {
+    if (listVersion !== version) return;
+    catalogError = error.message;
+    catalogPapers = [];
+    graph.setMatches([]);
+    $("#paper-results").replaceChildren();
+    $("#paper-count").textContent = catalogError;
+  }
 }
 function renderPaperList() {
+  if (catalogError) return;
   const selected = graph.selected();
   // Choosing a dimmed paper explicitly in the map may take us outside the search.
-  if (selected && !catalogPapers.some(p=>p.id===selected) &&
-      ($("#paper-query").value || stateFilter.value || $("#paper-classic").checked)) {
-    $("#paper-query").value = stateFilter.value = "";
-    $("#paper-classic").checked = false;
+  if (selected && !catalogPapers.some(p=>p.id===selected) && hasFilters()) {
+    clearFilters();
     refreshPapers();
     return;
   }
@@ -194,8 +221,12 @@ function renderPaperList() {
   $("#paper-count").textContent = papers.length + " 篇论文";
   const list = $("#paper-results");
   list.replaceChildren();
-  if (!papers.length) list.append(element("p","没有匹配的论文，请调整检索或筛选条件。","empty"));
-  papers.sort((a,b)=>(b.year || 0)-(a.year || 0));
+  if (!papers.length) {
+    const hint = hasFilters() || group ? "没有匹配的论文，请调整检索或筛选条件。" :
+      "论文库为空。可以检索 arXiv，或批量导入本地 PDF。";
+    list.append(element("p", hint, "empty"));
+  }
+  papers.sort((a,b)=>(b.publication_year || 0)-(a.publication_year || 0));
   if (selected) papers.sort((a,b)=>Number(b.id===selected)-Number(a.id===selected));
   for (const paper of papers) {
     const row = element("article",undefined,"catalog-row");
@@ -204,7 +235,10 @@ function renderPaperList() {
     row.onpointerleave = ()=>graph.highlight(null);
     const summary = element("div");
     const heading = researchTitle(paper);
-    const metadata = [paper.venue || paper.year, paper.is_classic ? "经典" : "", paper.topic];
+    const type = catalogFields.publication_type.querySelector('option[value="' + paper.publication_type + '"]')?.textContent;
+    const venue = paper.publication_venue?.replace(/\s+\d{4}$/, "");
+    const outlet = [venue, paper.publication_year].filter(Boolean).join(" ");
+    const metadata = [type, outlet, paper.is_classic ? "经典" : "", paper.topic];
     if (heading === paper.title && paper.short_name !== paper.title) metadata.unshift(paper.short_name);
     summary.append(element("p", metadata.filter(Boolean).join(" · ")), paperLink(paper, heading));
     if (heading !== paper.title) summary.append(element("p", paper.title, "research-original-title"));
@@ -219,21 +253,39 @@ function renderPaperList() {
     list.append(row);
   }
 }
-$("#paper-query").oninput = refreshPapers;
-stateFilter.onchange = refreshPapers;
-$("#paper-classic").onchange = refreshPapers;
+for (const field of Object.values(catalogFields)) {
+  if (field.tagName === "SELECT") field.onchange = refreshPapers;
+  else field.oninput = () => {
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(refreshPapers, 180);
+  };
+}
+classicFilter.onchange = refreshPapers;
+$("#paper-clear").onclick = () => {
+  clearFilters();
+  graph.reset();
+  refreshPapers();
+};
 function loadCatalog(focus,options) {
-  if(focus){
-    $("#paper-query").value=stateFilter.value="";
-    $("#paper-classic").checked=false;
-  }
+  if (focus) clearFilters();
   refreshPapers();
   graph.load(focus,options);
 }
-window.addEventListener("paper-added",()=>{
-  if(!$("#papers").hidden)loadCatalog();
-  if(!home.closest("[hidden]"))readingHome.refresh();
+function refreshLibraryViews() {
+  overview.refresh();
+  if (!$("#papers").hidden) loadCatalog();
+  if (!home.closest("[hidden]")) readingHome.refresh();
+  // Refresh just the list. Leave open papers, questions and active reading jobs alone.
+  const frame = deepReader.querySelector("iframe");
+  if (frame && !new URL(frame.dataset.location).searchParams.has("paper")) {
+    frame.contentWindow.postMessage({type:"reading-library-changed"}, location.origin);
+  }
+}
+window.addEventListener("paper-added", refreshLibraryViews);
+window.addEventListener("bibliography-saved", () => {
+  if (!$("#papers").hidden) refreshPapers();
 });
+mountIntake(refreshLibraryViews);
 
 async function showSource(params) {
   const version = ++sourceVersion;
@@ -332,7 +384,7 @@ function showAcquisition(paper, params, isCurrent, autoFetch) {
   const progress = taskProgress();
   const retrieve = element("button", paper.has_fulltext ? "阅读全文" : "从论文来源获取全文", "reader-action");
   retrieve.type = "button";
-  const canFetch = Boolean(paper.arxiv_id || paper.openreview_forum);
+  const canFetch = paper.can_fetch ?? Boolean(paper.arxiv_id || paper.openreview_forum);
   let requestVersion = 0;
 
   function open(result) {
@@ -463,11 +515,12 @@ function showSourceError(error) {
 }
 
 function navigateWorkspace() {
-  const [view,query] = location.hash.slice(1).split("?");
+  const [view,query] = workspaceRoute();
+  if (view !== "overview") overview.close();
   readingHome.close();
   if (view !== "papers") graph.close();
   if (view !== "frontier") frontier.close();
-  const names = {frontier:"科研前沿",components:"组件库", papers:"论文库", library:"素材库", write:"写作台", experiments:"研究数据", profile:"研究设置", settings:"模型设置"};
+  const names = {overview:"工作总览",frontier:"科研前沿",components:"组件库", papers:"论文库", library:"素材库", write:"写作台", experiments:"实验台", profile:"研究设置", settings:"模型设置"};
   if (Object.hasOwn(names, view)) {
     ++sourceVersion;
     deepReader.hidden = true;
@@ -476,8 +529,9 @@ function navigateWorkspace() {
     detachRegisteredCollector = undefined;
     dropReader();
     document.title = names[view] + " · 研析";
+    if (view === "overview") overview.refresh();
     if (view === "components") refreshComponents();
-    if (view === "frontier") frontier.open();
+    if (view === "frontier") frontier.open(new URLSearchParams(query).get("paper"));
     if (view === "papers") {
       const params=new URLSearchParams(query);
       if (params.get("scope")==="mine" || (params.has("focus") && !params.has("scope"))) {
@@ -488,11 +542,17 @@ function navigateWorkspace() {
         location.replace(sourceLink(target));
         return;
       }
+      if (params.has("q") || params.has("status")) {
+        clearFilters();
+        catalogFields.q.value = params.get("q") || "";
+        if (Object.hasOwn(states, params.get("status"))) stateFilter.value = params.get("status");
+        window.scrollTo(0, 0);
+      }
       loadCatalog(params.get("focus"),
         {mode:params.get("mode"),expanded:params.get("expand")==="1"});
     }
   } else {
-    showSource(new URLSearchParams(view && view !== "source" ? "" : query));
+    showSource(new URLSearchParams(query));
   }
 }
 window.addEventListener("hashchange",navigateWorkspace);

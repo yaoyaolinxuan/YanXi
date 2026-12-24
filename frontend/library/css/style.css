@@ -72,16 +72,64 @@ dl div { display:flex; justify-content:space-between; gap:14px; border-bottom:1p
 dt { color:var(--muted); }
 dd { margin:0; }
 
-/* Masthead and text navigation */
-.top,main { max-width:calc(var(--frame) + 48px); margin:auto; padding-inline:24px; }
-.top { padding-top:28px; }
-.masthead { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-[data-lines=on] .masthead { padding-bottom:14px; border-bottom:1px solid var(--rule); }
+/* Top navigation keeps the existing book typography and appearance controls. */
+main { max-width:calc(var(--frame) + 48px); margin:auto; padding-inline:24px; }
+[data-lines=on] .workbench-header { border-bottom:1px solid var(--rule); }
+.top {
+  max-width:1248px; margin:auto; min-height:72px; padding:10px 24px;
+  display:flex; align-items:center; gap:18px;
+}
+.masthead,.brand,.top nav,.nav-links,.nav-options { display:flex; align-items:center; }
+.top .masthead .profile-label { display:inline; font-weight:400; letter-spacing:.04em; }
 .brand {
-  display:flex; align-items:center; min-height:36px; white-space:nowrap; color:var(--text);
+  min-height:36px; white-space:nowrap; color:var(--text);
   text-decoration:none; font:700 18px/2 var(--serif-zh); letter-spacing:.3em;
 }
-.brand .mark { display:none; }
+.top nav {
+  flex:1; justify-content:space-between; gap:16px;
+  font:14px/2 var(--serif-zh); color:var(--muted); letter-spacing:.04em;
+}
+.nav-links { margin-inline:auto; }
+.top nav a, .nav-options summary {
+  position:relative; display:flex; justify-content:center; align-items:center; min-height:36px;
+  padding:0 clamp(8px, .9vw, 13px); white-space:nowrap; text-decoration:none;
+}
+.nav-links a+a::before { content:"·" / ""; position:absolute; left:-2px; color:var(--muted); font-weight:400; }
+.top nav :is(a[aria-current=page], details:has(a[aria-current]) summary) { font-weight:600; color:var(--text); }
+.top nav :is(a:hover,summary:hover,.nav-links a[aria-current=page]) {
+  text-decoration:underline; text-underline-offset:6px; text-decoration-color:var(--accent);
+}
+.nav-options { gap:6px; position:relative; }
+.nav-options summary { padding:0 6px; gap:7px; list-style:none; }
+.nav-options summary::after { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 1px 1px 0; transform:translateY(-2px) rotate(45deg); }
+.nav-options details[open] summary::after { transform:translateY(2px) rotate(225deg); }
+.nav-options summary::-webkit-details-marker { display:none; }
+.nav-popover {
+  position:absolute; right:0; top:calc(100% + 8px); padding:8px; min-width:128px;
+  background:var(--bg); border-radius:10px; border:1px solid var(--paper-border); z-index:100;
+}
+.nav-popover:has(#appearance) { padding:12px; }
+@media(max-width:1110px) {
+  .top { padding-inline:18px; gap:12px; }
+  .top nav { gap:8px; }
+}
+@media(max-width:915px) {
+  .top { display:grid; grid-template-columns:1fr auto; gap:3px; padding:9px 16px; }
+  .top nav { display:contents; }
+  .nav-links { grid-area:2/1/3/-1; justify-content:space-between; margin:0; }
+  .nav-options { justify-self:end; }
+  .top nav a { padding-inline:8px; }
+}
+@media(max-width:660px) {
+  .nav-links { display:grid; grid-template-columns:repeat(4,1fr); }
+  .nav-links a+a::before { content:none; }
+  .top nav a { padding:0; letter-spacing:0; }
+  .top { padding-inline:12px; }
+  .top .masthead .profile-label { font-size:14px; }
+}
+@media(max-width:359px) {
+  .top nav a { font-size:13px; }
+}
 #appearance, #appearance [role=group] { display:flex; align-items:center; gap:2px; }
 #appearance { --step:36px; --space:12px; gap:calc(2 * var(--space)); }
 #appearance button {
@@ -105,26 +153,14 @@ dd { margin:0; }
 }
 #appearance [data-color][aria-pressed=true] span { outline:2px solid currentColor; outline-offset:2px; }
 @media(max-width:520px) {
-  .top { padding-inline:12px; }
-  .masthead { flex-direction:column; gap:6px; }
   #appearance { --step:clamp(28px,8.4vw,36px); --space:clamp(4px,calc(6vw - 15px),12px); }
   #appearance [role=group] { gap:0; }
   #appearance #toggle-lines { width:46px; }
 }
 @media(max-width:355px) {
   #appearance [data-color] span { width:18px; height:18px; }
+  #appearance { --step:25px; }
 }
-header nav {
-  display:flex; align-items:center; justify-content:center; flex-wrap:wrap;
-  margin-top:10px; font:14px/2 var(--serif-zh); color:var(--muted); letter-spacing:.04em;
-}
-header nav a {
-  position:relative; display:flex; align-items:center; min-height:36px; padding:0 12px;
-  white-space:nowrap; text-decoration:none;
-}
-header nav a+a::before { content:"·" / ""; position:absolute; left:-2px; color:var(--muted); font-weight:400; }
-header nav a[aria-current=page] { font-weight:600; color:var(--text); }
-header nav a:hover { text-decoration:underline; text-underline-offset:6px; }
 main { padding-block:56px 96px; }
 main:has(> :is(#source,#experiments):not([hidden])) { padding-top:24px; }
 main:has(> :not([hidden]) > :is(#paper-reader,#draft-editor):not([hidden])) { max-width:1320px; }
@@ -287,8 +323,6 @@ dialog > .actions:first-child { padding-bottom:12px; border-bottom:1px solid var
   #library { max-width:var(--measure); margin-inline:auto; }
 }
 @media(max-width:760px) {
-  .top { padding-top:18px; }
-  header nav a { padding:0 9px; min-height:44px; }
   main { padding-top:36px; }
   .desk.with-drawer,.chart-layout { grid-template-columns:minmax(0,1fr); }
   .drawer { grid-row:1; }
@@ -304,18 +338,4 @@ dialog > .actions:first-child { padding-bottom:12px; border-bottom:1px solid var
   #library .toolbar .search { flex-basis:100%; }
   .result { gap:10px; }
   .result img { width:74px; height:92px; }
-}
-
-/* Wrap the eight workspaces as two balanced lines on compact screens. */
-@media(max-width:650px) {
-  header nav { display:grid; grid-template-columns:repeat(4,auto); justify-content:center; }
-  header nav a { justify-content:center; padding-inline:7px; }
-  header nav a:nth-child(4n+1)::before { content:none; }
-}
-@media(max-width:365px) {
-  header nav a { padding-inline:4px; }
-  header nav a+a::before { content:none; }
-}
-@media(max-width:329px) {
-  header nav { grid-template-columns:repeat(3,auto); }
 }

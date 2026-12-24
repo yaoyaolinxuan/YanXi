@@ -224,6 +224,16 @@ def _validate_status(status):
         raise CatalogProblem(422, "invalid_status", "请选择有效的阅读状态。")
 
 
+def matches_query(paper, needle):
+    if not needle:
+        return True
+    # Uploads keep their local IDs even after an exact arXiv match.
+    aid = arxiv_id_for(paper) or ""
+    return any(needle in (paper.get(key) or "").casefold() for key in
+               ("id", "short_name", "title", "venue", "topic", "doi")) or (
+        bool(aid) and needle in "arxiv:" + aid.casefold())
+
+
 def list_papers(db_path=DB, *, status=None, is_classic=None, query=None):
     clauses, params = [], []
     if status is not None:
@@ -241,10 +251,7 @@ def list_papers(db_path=DB, *, status=None, is_classic=None, query=None):
             PAPER_SELECT + filters + " ORDER BY p.year DESC, p.short_name COLLATE NOCASE, p.id", params
         )
         needle = (query or "").strip().casefold()
-        return [
-            _paper_dict(row) for row in rows
-            if not needle or any(needle in row[key].casefold() for key in ("id", "short_name", "title", "venue"))
-        ]
+        return [paper for row in rows if matches_query(paper := _paper_dict(row), needle)]
 
 
 def set_paper_status(db_path, paper_id, status):
@@ -266,6 +273,19 @@ def _normalize_arxiv(value):
     if not match:
         raise CatalogProblem(422, "invalid_paper_id", "arXiv 编号格式无效。")
     return match[1].lower()
+
+
+def arxiv_id_for(paper):
+    """Recognize a registered arXiv DOI without rewriting the imported record."""
+    if isinstance(paper, sqlite3.Row):
+        paper = dict(paper)
+    aid = paper.get("arxiv_id")
+    if not aid:
+        doi = _doi(paper.get("doi")) or ""
+        if doi.startswith("10.48550/arxiv."):
+            aid = doi.removeprefix("10.48550/arxiv.")
+    match = ARXIV_ID.fullmatch(aid) if isinstance(aid, str) else None
+    return match[1].lower() if match else None
 
 
 def _paper_identity(payload):

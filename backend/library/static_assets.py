@@ -14,14 +14,14 @@ MODULES = (
     "draft-export", "draft-library", "draft-serialize", "experiment-review",
     "experiments", "figure-editor", "figure-gallery", "formula", "frontier",
     "full-reader", "graph-canvas", "library", "local-api", "material-tools",
-    "model-settings", "paper-graph", "paper-import", "paper-map", "profile",
+    "model-settings", "overview", "paper-graph", "paper-import", "paper-intake", "paper-map", "profile",
     "reader", "reading-components", "reading-home", "vector-editor", "workspace",
     "writer", "writing-body",
 )
 STYLES = (
     "bibliography", "components", "deadlines", "draft-library", "experiments",
-    "frontier", "full-reader", "material-tools", "model-settings", "paper-graph",
-    "profile", "reader", "reading-home", "style", "vector-editor", "writer",
+    "frontier", "full-reader", "material-tools", "model-settings", "overview", "paper-graph",
+    "paper-intake", "profile", "reader", "reading-home", "style", "vector-editor", "writer",
     "writing-body",
 )
 

@@ -37,9 +37,11 @@ node --test tests/frontend/local_api.mjs
 
 建议在没有个人资料的干净副本中执行。安装 Chrome 或 Chromium，将 `CHROME` 环境变量设为浏览器可执行文件的完整路径。例如在 macOS 上运行 `export CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`。设置好后再运行上面的 pytest，检查末尾的跳过原因，确保包含导出下载测试。
 
-以下三个脚本需要单独运行。它们使用临时工作区和本地浏览器，覆盖研究设置、阅读问答、草稿恢复和指标排名。
+以下五个脚本需要单独运行。它们使用临时工作区和本地浏览器，覆盖总览导航、知识图谱、主题显示、论文筛选、批量导入、arXiv 检索、研究设置、阅读问答、草稿恢复和指标排名。
 
 ```bash
+python -X utf8 tests/browser/overview_browser.py
+python -X utf8 tests/browser/intake_browser.py
 python -X utf8 tests/browser/profile_browser.py
 python -X utf8 tests/browser/reading_browser.py
 python -X utf8 tests/browser/writer_recovery.py

@@ -2,7 +2,7 @@ import {localFetch} from "./local-api.js";
 import {bibTeX,copyText} from "./draft-export.js";
 
 const labels = {title:"题名",authors:"作者",type:"出版类型",year:"年份",venue:"出处",doi:"DOI",arxiv_id:"arXiv 编号"};
-const origins = {user:"手动核对",catalog:"论文库",recommendation:"推荐库",openalex:"OpenAlex 匹配版本"};
+const origins = {user:"手动核对",catalog:"论文库",recommendation:"推荐库",openalex:"OpenAlex 匹配版本",arxiv:"arXiv",datacite:"DataCite",crossref:"Crossref"};
 const types = {misc:"其他 / 待核对",article:"期刊论文",inproceedings:"会议论文",book:"书籍"};
 const citation = record => ({kind:"citation",paper_id:record.paper_id,citekey:record.citekey,
   entry:structuredClone(record.entry)});
@@ -167,6 +167,7 @@ export async function openBibliography(id,{block,onDelete,doc}={}) {
       if (!Object.keys(patch).length) {notice.textContent = "题录没有变化。"; return;}
       const fresh = await lookup(id,{...patch,revision:record.revision});
       draw(fresh);
+      window.dispatchEvent(new CustomEvent("bibliography-saved", {detail:{id}}));
       notice.textContent = "题录已保存。已有稿件仍保留原快照。";
     },notice,"primary"),
     button("复制 BibTeX",() => {requireSaved(); return copy(record,notice);},notice),

@@ -141,7 +141,8 @@ export function mountReadingHome(root, navigationVersion, statusControl) {
     const matches = papers.filter(paper => {
       if (classic.checked && !paper.is_classic) return false;
       if (status && paper.status !== status) return false;
-      return !query || [paper.id, paper.short_name, paper.title, paper.venue].some(
+      return !query || [paper.id, paper.short_name, paper.title, paper.venue, paper.doi,
+        paper.arxiv_id && "arxiv:" + paper.arxiv_id].some(
         field => typeof field === "string" && field.toLowerCase().includes(query),
       );
     });

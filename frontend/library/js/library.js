@@ -256,13 +256,38 @@ function resetLibraryFilters() {
   libraryFilter.value = "";
   tagFilter.value = "";
 }
-function navigate() {
+export function workspaceRoute() {
   const [requested, search] = location.hash.slice(1).split("?");
-  const view = ["source","frontier","papers","components","library","write","experiments","settings","profile"].includes(requested) ? requested : "source";
+  const known = ["overview","source","frontier","papers","components","library","write","experiments","settings","profile"];
+  if (!requested && !search) return ["overview", ""];
+  return known.includes(requested) ? [requested, search] : ["source", requested ? "" : search];
+}
+
+const options = document.querySelector(".nav-options");
+function closeOptions() {
+  for (const menu of options.querySelectorAll("details[open]")) menu.open = false;
+}
+document.addEventListener("click", event => {
+  if (!options.contains(event.target) || event.target.closest("a")) closeOptions();
+});
+options.addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  const trigger = options.querySelector("details[open] summary");
+  closeOptions();
+  trigger?.focus();
+});
+options.addEventListener("focusout", event => {
+  if (event.relatedTarget && !options.contains(event.relatedTarget)) closeOptions();
+});
+
+function navigate() {
+  const [view, search] = workspaceRoute();
+  closeOptions();
   document.querySelectorAll("main>section").forEach(el => { el.hidden = el.id !== view; });
   document.querySelectorAll("header nav a").forEach(link => {
     if (link.hash === "#" + view) link.setAttribute("aria-current","page"); else link.removeAttribute("aria-current");
   });
+  if (!search) window.scrollTo(0, 0);
   if (view === "library") {
     refreshTags();
     const savedId = new URLSearchParams(search).get("saved") || recentSave;

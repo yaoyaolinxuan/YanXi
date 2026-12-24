@@ -24,7 +24,9 @@ function control(node,label,action) {
 export function makeCanvas(host, large, events) {
   const canvas=svg("svg",{class:"pg-svg",role:"group","aria-label":"论文关系图"});
   const scene=svg("g"), paths=svg("g"), captions=svg("g",{"pointer-events":"none"});
-  const markerId=large?"pg-arrow-large":"pg-arrow-small";
+  // All three workspaces share a document, so SVG definitions must be unique.
+  const prefix=host.closest(".pg-widget").parentElement.id + (large ? "-full-" : "-small-");
+  const markerId=prefix+"arrow";
   const arrow=svg("marker",{id:markerId,viewBox:"0 0 10 10",orient:"auto",refX:9,refY:5,markerWidth:6,markerHeight:6,markerUnits:"userSpaceOnUse"});
   arrow.append(svg("path",{d:"M 0 0 L 10 5 L 0 10 Z",fill:"var(--text)"}));
   const tip=document.createElement("div");
@@ -84,7 +86,6 @@ export function makeCanvas(host, large, events) {
     const labels=svg("g"), occupied=[], dots=[...pos.points.values()];
     const dense=dots.length>110;
     const unit=Math.sqrt(width*height/Math.max(1,dots.length));
-    const prefix=large?"full-":"small-";
     const name=(x,y,text,color,size,bold=false)=>{
       const w=[...text].reduce((a,c)=>a+(c.charCodeAt(0)>255?size:size*.59),5);
       const rect={x,y,w:w/2,h:size*.65+1};

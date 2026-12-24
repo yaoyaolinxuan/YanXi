@@ -61,7 +61,14 @@ class Workbench(unittest.TestCase):
         self.assertEqual(client.get("/api/library/papers").json()["papers"], [])
         self.assertEqual(client.get("/api/library/components").json(), [])
         self.assertEqual(client.get("/api/reading/papers").json(), [])
-        self.assertNotIn("实验台",client.get("/").text)
+        # Experiments use the existing research-data workspace, never a separate lab server.
+        html = client.get("/").text
+        self.assertIn('href="#experiments">实验台</a>', html)
+        self.assertIn('href="#overview"', html)
+        self.assertNotIn('href="/lab/', html)
+        for path in ("/overview.js", "/overview.css"):
+            self.assertEqual(client.get(path).status_code, 200)
+        self.assertEqual(client.get("/api/library/overview").json()["counts"]["papers"], 0)
 
     def test_pdf_import_and_task_stream(self):
         with pymupdf.open() as doc:
