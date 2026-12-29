@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import hashlib
 import io
 import json
 import math
@@ -18,14 +19,20 @@ TYPES = ("main", "ablation", "sensitivity", "reproduction", "other")
 CONFIG_KEYS = {
     "seed", "random_seed", "batch_size", "learning_rate", "lr", "optimizer", "epochs", "train_epochs",
     "seq_len", "pred_len", "prediction_length", "input_length", "horizon", "device", "dropout",
+    "steps", "step", "global_step", "train_steps", "epoch", "metric_unit", "metric_units", "unit", "units",
+    "split", "scale", "random_state", "context_length", "label_len", "weight_decay", "layers", "n_heads",
+    "batch", "d_model", "patience", "max_epochs", "recipe", "graph", "model_sha256", "data_sha256",
+    "d_ff", "e_layers", "d_layers", "enc_in", "dec_in", "c_out", "features", "target", "frequency",
 }
 META_KEYS = {"id", "run_id", "type", "name", "status", "file", "files", "source", "stage", "progress",
-             "task_id", "summary", "paper_reported", "created_at", "updated_at", "version", "experiment_id"}
+             "task_id", "summary", "paper_reported", "created_at", "updated_at", "version", "experiment_id",
+             "replicate_key"}
 UNSAFE_KEY = re.compile(r"password|passwd|private[ _-]?key|api[ _-]?key|secret|token\b|credential|authorization", re.I)
 METRIC = re.compile(r"[\w][\w./@% +()-]{0,47}")
 NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 LOG_PAIR = re.compile(
-    r"""(?<![\w.])(?P<key>model|variant|dataset|MSE|RMSE|MAE|MAPE|SMAPE|accuracy|acc|score|F1|R2|AUC|loss)"""
+    r"""(?<![\w.])(?P<key>model|variant|dataset|status|unit|run_id|seed|pred_len|seq_len|batch_size|steps|"""
+    r"""MSE|RMSE|MAE|MAPE|SMAPE|accuracy|acc|score|F1|R2|AUC|loss)"""
     r"""\s*[:=：]\s*(?P<value>"[^"\n]*"|'[^'\n]*'|[^\s,;|，；]+)""", re.I)
 
 
@@ -128,11 +135,10 @@ def _csv_records(text):
 def _log_records(text):
     labels = {}
     for n, line in enumerate(io.StringIO(text), 1):
-        status = re.search(r"(?:^|\s)status\s*[:=：]\s*([^,;\s]+)", line, re.I)
-        if status:
-            _require_final({"status": status.group(1)})
         pairs = _unique((m["key"].lower(), m["value"].strip("\"'")) for m in LOG_PAIR.finditer(line))
-        for key in ("model", "variant", "dataset"):
+        _require_final(pairs)
+        for key in ("model", "variant", "dataset", "status", "unit", "run_id", "seed", "pred_len", "seq_len",
+                    "batch_size", "steps"):
             if key in pairs:
                 labels[key] = pairs.pop(key)
         if pairs:
@@ -154,15 +160,17 @@ def _entries(path, text):
         yield from _log_records(text)
     elif ext == ".json":
         raw = _json(text)
+        if isinstance(raw, dict):
+            raw = _keys(raw)
         if isinstance(raw, dict) and "rows" in raw:
             _require_final(raw)
-            common = _config(raw.get("config", {}))
+            common = {**_config(raw.get("config", {})), **{k:raw[k] for k in CONFIG_KEYS if k in raw}}
             if not isinstance(raw["rows"], list):
                 raise InvalidResult("rows 应为结果数组。")
             for n, row in enumerate(raw["rows"], 1):
                 row = _keys(row)
                 row["config"] = {**common, **_config(row.get("config", {}))}
-                for key in ("model", "dataset"):
+                for key in ("model", "dataset", "run_id"):
                     if key in raw:
                         row.setdefault(key, raw[key])
                 yield n, row
@@ -201,12 +209,21 @@ def normalize_record(raw, file, config, model="", dataset="", live=False):
         raise InvalidResult("每条结果须包含 1 至 32 项实测指标。")
     metrics = {}
     for key, value in values.items():
+        if value is None or (isinstance(value, str) and not value.strip()):
+            continue
         metric = key.upper()
         if (not METRIC.fullmatch(metric) or metric.startswith("_") or metric in metrics
                 or metric == "PAPER_REPORTED" or UNSAFE_KEY.search(metric)):
             raise InvalidResult("指标名称无效或重复。")
         metrics[metric] = _number(value, metric)
-    return {"model": model, "dataset": dataset, "metrics": metrics, "config": row_config, "file": file}
+    if not metrics:
+        raise InvalidResult("每条结果至少要有一项实测指标。")
+    row = {"model": model, "dataset": dataset, "metrics": metrics, "config": row_config, "file": file}
+    if not live and fields.get("run_id") not in (None, ""):
+        row["replicate_key"] = hashlib.sha256(str(fields["run_id"]).strip().encode()).hexdigest()
+    elif not live and re.fullmatch(r"[0-9a-f]{64}", str(fields.get("replicate_key", ""))):
+        row["replicate_key"] = fields["replicate_key"]
+    return row
 
 
 def common_config(rows):
@@ -223,7 +240,7 @@ def _merge(records, row):
         records[key] = row
         return
     overlap = existing["metrics"].keys() & row["metrics"].keys()
-    if overlap or existing["config"] != row["config"]:
+    if overlap or existing["config"] != row["config"] or existing.get("replicate_key") != row.get("replicate_key"):
         raise InvalidResult(f"{key[0]} / {key[1]} 指标重复或配置冲突。请区分比较对象名或只保留最终结果。")
     if len(existing["metrics"]) + len(row["metrics"]) > 32:
         raise InvalidResult("每组最多支持 32 个指标。")

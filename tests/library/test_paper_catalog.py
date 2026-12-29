@@ -112,6 +112,49 @@ class PaperCatalogTest(unittest.TestCase):
         with self.assertRaises(catalog.CatalogProblem):
             catalog.update_paper(self.db, pid, {"doi": "10.5678/wrong"})
 
+    def test_trash_survives_restart_and_preserves_status_and_deletion_order(self):
+        catalog.init_catalog(self.db)
+        first, second = "arxiv:2411.12345", "arxiv:2411.12346"
+        for pid in (first, second):
+            catalog.upsert_paper(self.db, dict(id=pid, title="Example", short_name="Sample",
+                                               year=2024, venue="Test"))
+        catalog.set_paper_status(self.db, first, "reread")
+        catalog.set_trashed(self.db, first, True)
+        stamp = catalog.get_paper(self.db, first)["trashed_at"]
+        self.assertTrue(stamp.endswith("Z"))
+        catalog.set_trashed(self.db, second, True)
+        catalog.set_trashed(self.db, first, True)
+        catalog.init_catalog(self.db)
+        self.assertEqual(len(catalog.list_papers(self.db)), 0)
+        trashed = catalog.list_papers(self.db, trashed=True)
+        self.assertEqual([p["id"] for p in trashed], [second, first])
+        self.assertEqual(trashed[1]["trashed_at"], stamp)
+        self.assertTrue(all(p["is_trashed"] for p in trashed))
+        for _ in range(2):
+            catalog.set_trashed(self.db, first, False)
+        paper, = catalog.list_papers(self.db, query=first)
+        self.assertFalse(paper["is_trashed"])
+        self.assertEqual(paper["status"], "reread")
+        with self.assertRaises(catalog.CatalogProblem) as caught:
+            catalog.set_trashed(self.db, "arxiv:9999.99999", True)
+        self.assertEqual(caught.exception.status, 404)
+
+    def test_explicit_save_restores_paper_but_hard_delete_remains_available(self):
+        catalog.init_catalog(self.db)
+        payload = {"arxiv_id": "2512.12345", "short_name": "New", "title": "Saved paper",
+                   "year": 2025, "venue": "arXiv"}
+        _, paper = catalog.upsert_paper(self.db, payload)
+        pid = paper["id"]
+        catalog.set_trashed(self.db, pid, True)
+        self.assertTrue(catalog.update_paper(self.db, pid, {"title": "Renamed"})["is_trashed"])
+        code, restored = catalog.upsert_paper(self.db, payload)
+        self.assertEqual(code, 200)
+        self.assertFalse(restored["is_trashed"])
+        catalog.set_trashed(self.db, pid, True)
+        self.assertEqual(catalog.delete_paper(self.db, pid), {"id": pid})
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM paper_trash").fetchone()[0], 0)
+
     def test_offline_references_and_doi_mismatch(self):
         self.csv.write_text("title,openalex_id,doi\nRiver,W123,\nLake,W222,10.5678/different", encoding="utf-8")
         openalex_cache.save_cache(self.cache, {"W123": work(), "W222": work("W222")})

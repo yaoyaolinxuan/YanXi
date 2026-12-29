@@ -1,8 +1,9 @@
 import {localFetch} from "./local-api.js";
 import {bibTeX,copyText} from "./draft-export.js";
+import {paperUrl} from "./discovery.js";
 
 const labels = {title:"题名",authors:"作者",type:"出版类型",year:"年份",venue:"出处",doi:"DOI",arxiv_id:"arXiv 编号"};
-const origins = {user:"手动核对",catalog:"论文库",recommendation:"推荐库",openalex:"OpenAlex 匹配版本",arxiv:"arXiv",datacite:"DataCite",crossref:"Crossref"};
+const origins = {crossref:"Crossref",ieee:"IEEE Xplore",wos:"Web of Science",zotero:"Zotero",user:"手动核对",catalog:"论文库",recommendation:"推荐库",openalex:"OpenAlex 匹配版本",arxiv:"arXiv",pubmed:"PubMed",datacite:"DataCite"};
 const types = {misc:"其他 / 待核对",article:"期刊论文",inproceedings:"会议论文",book:"书籍"};
 const citation = record => ({kind:"citation",paper_id:record.paper_id,citekey:record.citekey,
   entry:structuredClone(record.entry)});
@@ -45,7 +46,7 @@ function readerLink(id,title,ref={}) {
   const params = new URLSearchParams({paper:id});
   if (ref.page) params.set("page",ref.page);
   if (ref.block_id) params.set("block",ref.block_id);
-  link.href = "#source?" + params;
+  link.href = ref.page || ref.block_id ? "#source?" + params : paperUrl(id,ref.has_fulltext);
   if (typeof ref.reader_url === "string") {
     try {
       const url = new URL(ref.reader_url,location.href);
@@ -117,7 +118,7 @@ export async function openBibliography(id,{block,onDelete,doc}={}) {
   notice.setAttribute("role","status");
   const close = () => dialog.close();
   head.append(make("h2",block ? "正文引用" : "题录与引用"),button("关闭",close));
-  const link = readerLink(id,"查看论文来源 ↗");
+  const link = readerLink(id,"打开论文");
   link.addEventListener("click",close);
   dialog.append(head,link);
   if (block) {
@@ -147,6 +148,7 @@ export async function openBibliography(id,{block,onDelete,doc}={}) {
     if (!dialog.open) return;
     if (/^https?:\/\//i.test(record.source_url || "")) {
       link.href = record.source_url;
+      link.textContent = "查看论文来源 ↗";
       link.target = "_blank";
       link.rel = "noopener";
     }
@@ -194,8 +196,10 @@ export async function openBibliography(id,{block,onDelete,doc}={}) {
   catch (error) {
     area.textContent = error.message;
     const {arxiv_id,doi} = block?.entry || {};
+    const pmid = /^pubmed:([1-9][0-9]{0,8})$/.exec(id);
     const external = arxiv_id ? "https://arxiv.org/abs/"+encodeURIComponent(arxiv_id)
-      : doi ? "https://doi.org/"+doi.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i,"") : "";
+      : doi ? "https://doi.org/"+doi.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i,"")
+      : pmid ? "https://pubmed.ncbi.nlm.nih.gov/"+pmid[1]+"/" : "";
     if (external) {
       link.href = external;
       link.target = "_blank";
@@ -264,7 +268,7 @@ export function mountReferences({root,getDraft,save,insertBlock,renderDraft,loca
           const row = make("div","","draft-ref");
           const entry = papers.get(id), source = sources.get(id), used = cited.get(id) || [];
           const block = used[0]?.block;
-          const link = readerLink(id,entry?.short_name || title(id));
+          const link = readerLink(id,entry?.short_name || title(id),entry);
           row.append(link);
           if (link.textContent!==title(id)) row.append(make("p",title(id),"hint"));
           const info = make("p","","bib-buttons");

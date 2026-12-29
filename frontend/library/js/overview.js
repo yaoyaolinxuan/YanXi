@@ -1,3 +1,5 @@
+import {aiProgressLabel} from "/reading/research.js";
+import {paperUrl} from "./discovery.js";
 import {api, element} from "./library.js";
 import {mountPaperGraph} from "./paper-graph.js";
 
@@ -22,7 +24,7 @@ function dateLabel(value) {
 function itemHref(key, item) {
   const id = encodeURIComponent(item.id);
   switch (key) {
-    case "papers": return "#source?mode=original&paper=" + id;
+    case "papers": return paperUrl(item.id, item.has_fulltext);
     case "drafts": return "#write?draft=" + id;
     case "experiments": return "#experiments?id=" + id;
     case "frontier": return "#frontier?paper=" + id;
@@ -42,7 +44,11 @@ function recent(container, key, items, states) {
     let fields;
     if (key === "drafts") fields = [item.venue, item.word_count + " 字", dateLabel(item.updated_at)];
     if (key === "experiments") fields = ["第 " + item.version + " 版", dateLabel(item.updated_at)];
-    if (key === "papers") fields = [item.venue, item.year, states[item.status], item.has_fulltext ? "已有全文" : "仅题录"];
+    if (key === "papers") fields = [
+      "个人标记「" + states[item.status] + "」",
+      item.has_fulltext ? aiProgressLabel(item.reading_stages, item.reading_running, item.reading_failed) : "仅题录",
+      item.has_fulltext ? "阅读原文" : "查看题录", item.venue, item.year,
+    ];
     if (key === "frontier") fields = [item.venue || item.source_name, item.year];
     row.append(element("small", fields.filter(Boolean).join(" · ")));
     list.append(row);
@@ -67,7 +73,8 @@ export function mountOverview(root, states) {
       node.textContent = data.counts[node.dataset.count];
     }
     const jobs = data.counts.active_jobs;
-    find("#ov-jobs").textContent = jobs ? jobs + " 项任务处理中" : "";
+    const ai = data.counts.ai_running;
+    find("#ov-jobs").textContent = [jobs && jobs + " 项后台任务", ai && ai + " 篇 AI 处理中"].filter(Boolean).join(" · ");
     const latest = dateLabel(data.frontier_updated_at);
     find("#ov-frontier-time").textContent = latest ? latest + " 更新" : "浏览科研前沿";
     recent(find("#ov-recent"), feed, data[feed], states);
@@ -100,7 +107,7 @@ export function mountOverview(root, states) {
       data = result;
       notice.hidden = true;
       render();
-      if (data.counts.active_jobs) timer = setTimeout(() => refresh({reloadGraph:false}), 5000);
+      if (data.counts.active_jobs || data.counts.ai_running) timer = setTimeout(() => refresh({reloadGraph:false}), 5000);
     } catch (error) {
       if (request !== controller) return;
       notice.textContent = (data ? "更新失败，仍显示上次的结果。" : "总览暂时无法加载。") + error.message;
@@ -127,5 +134,5 @@ export function mountOverview(root, states) {
   // A user can leave the editor while its final autosave is still in flight.
   window.addEventListener("draft-saved", () => refresh({reloadGraph:false}));
   document.addEventListener("visibilitychange", () => refresh());
-  return {refresh, close};
+  return {refresh, close, updateStatus:graph.updateStatus};
 }

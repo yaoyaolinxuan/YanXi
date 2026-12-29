@@ -1,0 +1,92 @@
+[
+  {
+    "id":"dedupe", "kind":"联网检索", "name":"多库检索与题录去重", "use":"论文管理",
+    "input":"检索词、论文标题或 DOI，以及要查询的数据库。",
+    "output":"按来源列出匹配论文，合并 DOI 或 arXiv 编号相同的记录，可切换来源核对题录。",
+    "entry":"在论文库打开「多库检索」，勾选可用来源，输入检索词后点「检索」。",
+    "limits":"提交检索会向所选来源发送检索词。缺少稳定编号的记录可能重复，保存前请核对论文版本。",
+    "sources":["frontend/library/js/multi-search.js","backend/library/references.py#_search","backend/library/discovery.py#identify_results"],
+    "target":"papers"
+  },
+  {
+    "id":"evidence", "kind":"本地处理", "name":"核对论文引用关系", "use":"论文管理",
+    "input":"论文库中已有的题录和引用信息。",
+    "output":"论文之间的引用方向和已有证据，可沿引用关系追溯相关论文。",
+    "entry":"在论文知识图谱中选中一篇论文，展开「全部关联」，点引用记录旁的「证据」。",
+    "limits":"只有能匹配到唯一作品的引用才会连线。两篇论文相似或共用组件，不能据此认定存在引用。",
+    "sources":["frontend/library/js/paper-graph.js","backend/library/paper_graph.py#build_graph","backend/library/paper_graph.py#_citations"],
+    "target":"graph"
+  },
+  {
+    "id":"summary", "kind":"模型辅助", "name":"生成带出处的摘要", "use":"论文阅读",
+    "input":"已导入全文的论文和可用的阅读模型。",
+    "output":"研究问题、方法、主要贡献、研究发现、投入与约束，以及可回到原文核对的出处。",
+    "entry":"在「精读与问答」打开论文，在「整体摘要」中点「仅摘要」。",
+    "limits":"生成摘要需要将原文交给阅读模型处理。已有摘要时可直接查看，请对照原文核对关键数字。",
+    "sources":["frontend/reading/index.html","backend/reading/team.py#prepare","backend/reading/summary.py#summarize"],
+    "target":"reading"
+  },
+  {
+    "id":"sections", "kind":"本地处理", "name":"查看暂未翻译的章节", "use":"论文阅读",
+    "input":"已有正文分段的论文。",
+    "output":"结论后章节、参考文献或附录的原文范围，以及需要补译的页数。",
+    "entry":"在「精读与问答」打开论文，定位到正文末尾，查看相应章节的「原文范围」提示。",
+    "limits":"提示只出现在已识别且仍有内容待译的章节。标题或层级不清时，相关内容可能保留在正文中。",
+    "sources":["frontend/reading/reading.js","backend/reading/segment.py#deferred_sections"],
+    "target":"reading"
+  },
+  {
+    "id":"translation", "kind":"模型辅助", "name":"按节补译", "use":"论文阅读",
+    "input":"保留了原文的待译章节和可用的阅读模型。",
+    "output":"指定章节缺失的译文和处理进度。失败后可重试未完成的部分。",
+    "entry":"在「精读与问答」打开论文，找到待译章节，核对「原文范围」后点该节的翻译按钮。",
+    "limits":"需等当前论文的处理任务完成后再提交。补译会调用阅读模型，只处理选定范围内缺少译文的内容。",
+    "sources":["frontend/reading/reading.js","backend/reading/pipeline.py#start_section","backend/reading/pipeline.py#_translate_pages"],
+    "target":"reading"
+  },
+  {
+    "id":"qa", "kind":"模型辅助", "name":"对照原文问答", "use":"论文阅读",
+    "input":"已解析正文的论文、具体问题和可用的阅读模型。",
+    "output":"针对当前论文的回答和文中出处。没有可用出处时提示「论文未报告」。",
+    "entry":"在「精读与问答」打开一篇论文，点「论文问答」，输入问题后点「提问」。",
+    "limits":"生成新回答会将问题和论文原文交给阅读模型处理。请检查所引段落能否支持回答。",
+    "sources":["frontend/reading/index.html","backend/reading/qa.py#answer","backend/reading/qa.py#_answer"],
+    "target":"reading"
+  },
+  {
+    "id":"clip", "kind":"本地处理", "name":"收藏原文摘录", "use":"素材整理",
+    "input":"已导入全文的论文和要收藏的页码。",
+    "output":"一条带论文来源和页码的原文摘录，可在素材库查找或复制。",
+    "entry":"在「原文与素材」打开论文，翻到目标页，点「收藏本页原文」，核对预览后点「存入素材库」。",
+    "limits":"按页收藏。扫描件可能缺少可复制的文字，引用前请核对原页并注明来源。",
+    "sources":["frontend/library/js/full-reader.js","frontend/library/js/reader.js","backend/library/materials.py#collect"],
+    "target":"original"
+  },
+  {
+    "id":"comparison", "kind":"本地处理", "name":"对比实验结果", "use":"实验分析",
+    "input":"已在本机导入的实验结果、版本和指标，可选数值横轴。",
+    "output":"按可比条件分组的实测值或统计汇总。数据满足条件时可切换折线图、点图和柱状图，点击数值核对来源。",
+    "entry":"在实验台点「对比分析」，选择记录和版本，再点「生成对比」。首次使用先点「导入研究数据」。",
+    "limits":"条件不同或关键配置缺失时分开展示。仅同条件下不同随机种子的独立重复计算均值和样本标准差。",
+    "sources":["frontend/library/js/experiments.js","frontend/library/js/experiment-comparison.js","backend/library/experiments.py#_compare","backend/library/experiment_comparison.py#analyze"],
+    "target":"results"
+  },
+  {
+    "id":"table", "kind":"本地处理", "name":"将实验表格插入草稿", "use":"论文写作",
+    "input":"一份论文草稿和已导入的实测指标。",
+    "output":"保留实验版本和全部指标的表格，可回到实验台查看数据来源。",
+    "entry":"在写作台打开草稿，点「数据」，选择已有实验并点「关联」，再点「插入表格」。",
+    "limits":"草稿保留插入时的结果。导入新版本后需核对差异，再决定是否更新表格。",
+    "sources":["frontend/library/js/writer.js","frontend/library/js/experiments.js","backend/library/experiments.py#get"],
+    "target":"writing"
+  },
+  {
+    "id":"polish", "kind":"模型辅助", "name":"润色或精简论文选段", "use":"论文写作",
+    "input":"草稿中的一段连续纯文本和可用的写作模型。",
+    "output":"原文与改写建议的逐段对照，可以复制建议或保留原文。",
+    "entry":"在写作台打开草稿，选中正文，点「AI 润色」，选择改写方式并核对选段，再点「确认发送选段」。",
+    "limits":"仅发送选中的文字。请核对术语、数值与引文，点「采用建议」后才替换原文。",
+    "sources":["frontend/library/js/ai-writing.js","backend/library/experiment_writing.py#rewrite"],
+    "target":"writing"
+  }
+]

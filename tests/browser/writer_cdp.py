@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 from urllib.request import ProxyHandler, build_opener
 
@@ -92,7 +93,10 @@ def browser(base, downloads):
     downloads.mkdir(parents=True, exist_ok=True)
     tmp=tempfile.mkdtemp(prefix="writer-chrome-")
     try:
+        # A disposable profile alone still lets Chrome access the macOS login keychain.
+        keychain_flags = ["--use-mock-keychain"] if sys.platform == "darwin" else []
         proc=subprocess.Popen([chrome, "--headless=new", "--disable-gpu", "--remote-debugging-port=0",
+            *keychain_flags,
             "--window-size=1366,900", "--no-proxy-server", "--disable-extensions", "--disable-background-networking",
             "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
             "--user-data-dir="+tmp, "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

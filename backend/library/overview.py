@@ -32,13 +32,16 @@ def _frontier(conn):
     return results, fetched
 
 
-def snapshot(db):
-    """Use one SQLite snapshot. Only the newest version counts as an experiment."""
+def snapshot(db, *, reading_states=None):
+    """Only active papers and the latest version of each import count toward totals."""
     with closing(sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN")
         counts = dict.fromkeys(init_catalog.STATUSES, 0)
-        counts.update(conn.execute("SELECT status, COUNT(*) FROM papers GROUP BY status"))
+        counts.update(conn.execute("""
+            SELECT p.status, COUNT(*) FROM papers p
+            LEFT JOIN paper_trash t ON t.paper_id=p.id WHERE t.paper_id IS NULL GROUP BY p.status
+        """))
         counts["papers"] = sum(counts.values())
         counts.update(conn.execute("""
             SELECT (SELECT COUNT(*) FROM drafts) AS drafts,
@@ -47,13 +50,17 @@ def snapshot(db):
                    (SELECT COUNT(DISTINCT experiment_id) FROM writing_experiment_versions) AS experiments,
                    (SELECT COUNT(*) FROM job_tasks WHERE status IN ('queued','running')) AS active_jobs
         """).fetchone())
-        # No added-at column exists. Insertion order is independent of publication year.
+        # Insertion order reflects additions independently of the year of publication.
         papers = [dict(row) for row in conn.execute("""
-            SELECT id, title, NULLIF(year, 0) AS year, venue, status
-            FROM papers ORDER BY rowid DESC LIMIT 5
+            SELECT p.id, p.title, NULLIF(p.year, 0) AS year, p.venue, p.status FROM papers p
+            LEFT JOIN paper_trash t ON t.paper_id=p.id WHERE t.paper_id IS NULL
+            ORDER BY p.rowid DESC LIMIT 5
         """)]
         documents = conn.execute("""
-            SELECT paper_id, document_id FROM paper_fulltext JOIN papers ON papers.id=paper_id
+            SELECT p.id, f.document_id FROM papers p
+            JOIN paper_fulltext f ON f.paper_id=p.id
+            LEFT JOIN paper_trash t ON t.paper_id=p.id
+            WHERE t.paper_id IS NULL
         """).fetchall()
         drafts = [dict(row) for row in conn.execute("""
             SELECT id, title, venue, word_count, updated_at FROM drafts
@@ -72,11 +79,19 @@ def snapshot(db):
         """)]
         frontier, fetched = _frontier(conn)
 
-    # Run filesystem checks outside the read transaction so imports can commit.
-    folder = paper_store._storage(db)
-    ready = {pid for pid, doc in documents if paper_store._artifact_ready(folder / doc)}
+    # Release the read transaction before checking the files on disk.
+    ready = {pid: token for pid, doc in documents if (token := paper_store.published_document(db, pid, doc))}
     counts["fulltext"] = len(ready)
+    stages, running, failed = reading_states(ready) if reading_states and ready else ({}, set(), set())
+    # Count the same disjoint categories that the catalog's AI filter presents.
+    counts["ai_full"] = sum(bool(stages.get(pid, {}).get("full")) for pid in ready if pid not in running)
+    counts["ai_running"] = len(running)
     for paper in papers:
-        paper["has_fulltext"] = paper["id"] in ready
+        pid = paper["id"]
+        paper["has_fulltext"] = pid in ready
+        if pid in ready:
+            paper["reading_stages"] = stages.get(pid, {})
+            paper["reading_running"] = pid in running
+            paper["reading_failed"] = pid in failed
     return dict(counts=counts, papers=papers, drafts=drafts, experiments=experiments,
                 frontier=frontier, frontier_updated_at=fetched)

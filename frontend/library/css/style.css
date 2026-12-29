@@ -1,8 +1,8 @@
 /* 书页阅读 · DESIGN.md 1.0.0. Each document also runs on its own server. */
 :root{
-  --body:19px;
+  --body:17px;
   --entry-title:calc(var(--body) + 2px);
-  --summary-size:calc(var(--body) - 3px);
+  --summary-size:max(13px, var(--body) - 3px);
   --paper-surface:color-mix(in srgb, var(--bg) 48%, white);
   --paper-tint:color-mix(in srgb, var(--text) 6%, var(--paper-surface));
   --paper-border:color-mix(in srgb, var(--control) 41%, var(--paper-surface));
@@ -24,8 +24,6 @@
 [data-theme="green"]{--bg:#dbe8d0;--text:#26301f;--muted:#55614a;--accent:#7a3a24;--rule:#c2d2b5;--control:#76816b;--figure:#d0dfc4;color-scheme:light}
 [data-theme="gray"]{--bg:#e9e9e6;--text:#262626;--muted:#5e5e5a;--accent:#8c3b2a;--rule:#d4d4cf;--control:#7c7c77;--figure:#e0e0dc;color-scheme:light}
 [data-theme="night"]{--bg:#1c1a17;--text:#d9d2c5;--muted:#a39a8c;--accent:#d98c6c;--rule:#3a352f;--control:#a39a8c;--figure:#24211d;color-scheme:dark}
-[data-size="s"]{--body:17px}
-[data-size="l"]{--body:21px}
 :root[data-theme="night"] { --paper-surface:color-mix(in srgb, var(--bg) 92%, var(--text)); }
 
 :root { --ink:var(--text); --line:var(--rule); background:var(--bg); color:var(--text); }
@@ -80,6 +78,7 @@ main { max-width:calc(var(--frame) + 48px); margin:auto; padding-inline:24px; }
   display:flex; align-items:center; gap:18px;
 }
 .masthead,.brand,.top nav,.nav-links,.nav-options { display:flex; align-items:center; }
+.top .masthead, .top .brand { min-width:0; }
 .top .masthead .profile-label { display:inline; font-weight:400; letter-spacing:.04em; }
 .brand {
   min-height:36px; white-space:nowrap; color:var(--text);
@@ -137,9 +136,16 @@ main { max-width:calc(var(--frame) + 48px); margin:auto; padding-inline:24px; }
   border-radius:50%; border:1px solid transparent; color:var(--text); font:15px/1 var(--serif-zh);
 }
 #appearance button:hover { text-decoration:none; background:var(--figure); }
-#appearance [data-font-size=s] { font-size:13px; }
-#appearance [data-font-size=l] { font-size:18px; }
-#appearance [data-font-size][aria-pressed=true] { border-color:currentColor; }
+#appearance .font-control {
+  display:grid; grid-template-columns:auto minmax(96px, 1fr) 40px; align-items:center; gap:10px;
+  width:210px; white-space:nowrap; color:var(--text);
+}
+#font-size {
+  display:block; width:100%; margin:0; height:36px; border:0; background:transparent;
+  cursor:pointer; accent-color:var(--accent);
+}
+#font-size:focus-visible { outline:1px solid var(--accent); outline-offset:2px; }
+#font-value { color:var(--accent); text-align:right; letter-spacing:0; font-variant-numeric:tabular-nums; }
 #appearance #toggle-lines { position:relative; width:54px; border-radius:24px; font-size:14px; }
 #toggle-lines::before, #toggle-lines::after {
   content:""; position:absolute; height:18px; top:50%; transform:translateY(-50%);
@@ -152,14 +158,11 @@ main { max-width:calc(var(--frame) + 48px); margin:auto; padding-inline:24px; }
   width:22px; height:22px; border-radius:50%; background:var(--bg); border:1px solid var(--control);
 }
 #appearance [data-color][aria-pressed=true] span { outline:2px solid currentColor; outline-offset:2px; }
-@media(max-width:520px) {
-  #appearance { --step:clamp(28px,8.4vw,36px); --space:clamp(4px,calc(6vw - 15px),12px); }
-  #appearance [role=group] { gap:0; }
-  #appearance #toggle-lines { width:46px; }
-}
-@media(max-width:355px) {
-  #appearance [data-color] span { width:18px; height:18px; }
-  #appearance { --step:25px; }
+@media(max-width:560px) {
+  #appearance { display:grid; grid-template-columns:auto auto; row-gap:10px; }
+  #appearance .font-control { width:clamp(166px, 100vw - 140px, 210px); }
+  #appearance [role=group]:last-child { grid-column:1/-1; justify-content:space-between; }
+  #toggle-lines::after { display:none; }
 }
 main { padding-block:56px 96px; }
 main:has(> :is(#source,#experiments):not([hidden])) { padding-top:24px; }

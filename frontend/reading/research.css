@@ -25,6 +25,30 @@
 }
 .research-bar button { min-height: 25px; padding: 2px 11px; font-size: 13px; }
 .research-bar button[aria-pressed=true] { color: var(--bg); background: var(--text); }
+.paper-list-tools {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  margin-inline-start: auto;
+}
+.paper-list-tools .research-bar button { padding-inline: 7px; }
+.reading-home__toolbar, .catalog-count { column-gap: 9px; }
+select.paper-sort {
+  width: auto; min-height: 34px; max-width: 100%; padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--control) 48%, transparent);
+  border-radius: 6px; color: var(--text); background-color: var(--paper-surface);
+  font: 14px/1.5 var(--serif-zh); cursor: pointer;
+}
+select.paper-sort:hover { border-color: var(--control); }
+.paper-activity-hint { flex-basis: 100%; font: 13px/1.5 var(--serif-zh); color: var(--muted); }
+.paper-activity { display: none; }
+[data-order="recent"] .paper-activity {
+  display: inline-block; margin-right: 10px; color: var(--research-ink);
+  font: 14px/1.5 var(--serif); font-variant-numeric: tabular-nums;
+}
+.research-relevance { display: none; }
+[data-order="relevance"] .research-relevance {
+  display: inline; padding-right: 7px; border-right: 1px solid var(--light-rule);
+  font-size: 13px; color: var(--research-ink);
+}
 .research-panel { container-type: inline-size; display: flow-root; }
 .research-panel .research-rating {
   float: right; gap: 7px; padding: 1px 7px; margin: 0 0 5px 10px; font-weight: 600;
@@ -46,7 +70,7 @@
 .research-methods .research-chip:hover { border-color: currentColor; color: var(--accent); }
 .research-core { clear: both; padding-top: 5px; }
 .research-core p, .research-panel .research-fact {
-  margin: 0; padding: 0; font: calc(var(--body) - 3px)/1.62 var(--serif);
+  margin: 0; padding: 0; font: max(13px, var(--body) - 3px)/1.62 var(--serif);
   color: var(--text); text-indent: 0;
 }
 .research-core p.research-idea { color: var(--research-ink); margin-top: 1px; }
@@ -89,7 +113,6 @@ main.shell:has(#library:not([hidden])), body:has(#library:not([hidden])) .masthe
 #library .library-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
 #library .library-head h1 { margin: 0; font-size: 23px; letter-spacing: .08em; }
 #library .library-views { margin: 0; }
-#library .research-bar, #papers .research-bar { margin-inline-start: auto; }
 #library .library-head #upload { min-height: 34px; padding: 4px 14px; font-size: 14px; }
 #library .research-panel p { max-width: none; }
 #library .library-head::after { content: none; }
@@ -112,7 +135,7 @@ main:has(> #papers:not([hidden])), main:has(#source:not([hidden]) #reading-home:
 .reading-home__list .research-panel { margin: 0 18px 13px; }
 .reading-home__list .reading-home__card { padding-block: 12px 7px; gap: 5px; }
 .reading-home__list .reading-home__paper-body p { font-size: 14px; }
-.fr-hero .research-core .research-fact { margin: 7px 0; font-size: calc(var(--body) - 4px); }
+.fr-hero .research-core .research-fact { margin: 7px 0; font-size: max(13px, var(--body) - 4px); }
 .fr-hero .research-core .research-idea { padding-top: 8px; border-top: 1px solid var(--light-rule); }
 
 @container (max-width: 560px) {
@@ -127,12 +150,14 @@ main:has(> #papers:not([hidden])), main:has(#source:not([hidden]) #reading-home:
   }
 }
 @media (max-width: 650px) {
+  select.paper-sort { min-height: 40px; }
+  #library .paper-list-tools { margin-inline-start: 0; }
   #library .library-head { gap: 4px; justify-content: space-between; }
   #library .library-head h1 { font-size: 19px; }
   .embedded #library .library-head h1 { display: none; }
   #library .library-views a { padding-inline: 5px; font-size: 14px; }
   #library .library-head #upload { padding-inline: 10px; }
-  #paper-list .paper-link strong { font-size: calc(var(--body) - 1px); }
+  #paper-list .paper-link strong { font-size: max(13px, var(--body) - 1px); }
   #paper-list .paper-link small { font-size: 13px; }
   #paper-list .paper-row { grid-template-columns: 20px minmax(0,1fr); gap: 4px; }
   #paper-list .review-badge { grid-column: 2; min-height: 28px; }

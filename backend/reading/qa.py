@@ -67,23 +67,35 @@ def answer(paper_id, question):
         revision = settings["revision"]
     else:
         model = _standalone_model()
-    try:
-        blocks = store.get_blocks(paper_id)
-    except (LookupError, FileNotFoundError, OperationalError):
-        blocks = None
-    blocks = blocks or read_blocks(paper_id)
-    key = cache_key(blocks, question)
-    cache = paper_dir(paper_id) / store.qa_cache_filename()
-    if cache.is_file():
-        hit = json.loads(cache.read_text(encoding="utf-8")).get(model, {}).get(key)
-        if hit:
-            return hit
+    from .pipeline import _JOB_LOCK
+    current = getattr(store.team, "current_document", None)
+    changed = "论文版本已更新，请重新打开精读后提问"
+    # Serialize the snapshot and cache write with PDF replacement, but never block on the model.
+    with _JOB_LOCK:
+        token = current(paper_id) if current else None
+        if current and not token:
+            raise llm.LLMError(changed, 409)
+        try:
+            blocks = store.get_blocks(paper_id)
+        except (LookupError, FileNotFoundError, OperationalError):
+            blocks = None
+        blocks = blocks or read_blocks(paper_id)
+        key = cache_key(blocks, question)
+        cache = paper_dir(paper_id) / store.qa_cache_filename()
+        if cache.is_file():
+            hit = json.loads(cache.read_text(encoding="utf-8")).get(model, {}).get(key)
+            if hit:
+                return hit
     result = _answer(blocks, question, model=model)
     # A concurrent settings change can alter the model selected by the shared runner.
+    if current and current(paper_id) != token:
+        raise llm.LLMError(changed, 409)
     if revision is not None and store.team.models.settings()["revision"] != revision:
         return result
     if result["sources"] and cache.parent.is_dir():
-        with paper_lock(cache.parent):
+        with paper_lock(cache.parent), _JOB_LOCK:
+            if current and current(paper_id) != token:
+                raise llm.LLMError(changed, 409)
             saved = json.loads(cache.read_text(encoding="utf-8")) if cache.is_file() else {}
             saved.setdefault(model, {})[key] = result
             write_json(cache, saved)

@@ -24,7 +24,7 @@ function statusLine(paper,focus=false,added=false){
 function sources(item) {
   const box=element("div",undefined,"fr-sources");
   const signal=safeLink(item.signal+" ↗",item.signal_url);
-  const original=safeLink("原文 ↗",item.source_url);
+  const original=safeLink("论文来源 ↗",item.source_url);
   if(signal)box.append(signal);
   if(original)box.append(original);
   return box;
@@ -106,18 +106,16 @@ export function mountFrontier(root) {
   modal.addEventListener("click",e=>{if(e.target.closest('a[href^="#"]'))modal.close();});
   modal.onclose=()=>{current=null;};
 
-  function reading(item){
-    if(item.personal_id)return link("进入阅读 →",paperUrl(item.personal_id));
-    const a=element("div",undefined,"fr-buttons");
-    a.append(addButton(item,"frontier",true),addButton(item,"frontier"));
-    return a;
+  function paperAction(item){
+    if(!item.personal_id)return addButton(item,"frontier");
+    const label=item.has_fulltext===false?"查看题录":item.has_fulltext?"阅读原文":"打开论文";
+    return link(label,paperUrl(item.personal_id,item.has_fulltext));
   }
   function actions(item,focus=false){
     const row=element("div",undefined,focus?"fr-buttons":"fr-tail");
     if(focus)row.append(button("查看导读 →",()=>detail(item),"primary"));
     row.append(button("与我的研究关联",()=>detail(item,"idea")));
-    if(item.personal_id)row.append(link("进入阅读 →",paperUrl(item.personal_id)));
-    else row.append(addButton(item,"frontier"));
+    row.append(paperAction(item));
     return row;
   }
   function heroView(item) {
@@ -204,7 +202,7 @@ export function mountFrontier(root) {
     finally{btn.disabled=false;}
   }
   function detail(item,view="brief"){
-    current=item;variant=view;
+    current=item;
     const idea=view==="idea";
     $(".fr-dialog-bar span").textContent=idea?"与我的研究关联":item.brief_source||"论文导读";
     body.replaceChildren(statusLine(item),element("h2",item.headline),element("p",item.title,"fr-title"));
@@ -218,10 +216,10 @@ export function mountFrontier(root) {
       for(const m of item.matches){
         const line=element("div",undefined,"fr-related");
         const text=element("div");
-        const related=link(m.name,paperUrl(m.id));related.title=m.title;
+        const related=link(m.name,paperUrl(m.id,m.has_fulltext));related.title=m.title;
         text.append(related,element("p",m.topic+" · "+(m.proof?"相关概念 ":"共同词汇 ")+m.terms.join("、")));
         if(m.proof)text.append(element("p",m.proof,"fr-proof"));
-        line.append(text,link("查看图谱 ↗","#source?mode=original&focus="+encodeURIComponent(m.id)));
+        line.append(text,link("查看图谱 →","#papers?scope=all&focus="+encodeURIComponent(m.id)));
         body.append(line);
       }
       body.append(element("small","本地分析了 "+item.read_count+" 篇已读论文。关联依据来自标题和摘要，左侧是新论文用词，右侧是已读论文用词。"));
@@ -242,15 +240,20 @@ export function mountFrontier(root) {
     const controls=element("div",undefined,"fr-buttons fr-actions");
     const toggle=button(idea?"查看导读":"与我的研究关联",()=>detail(item,idea?"brief":"idea"));
     if(idea)controls.append(button(item.saved?"取消收藏":"收藏研究灵感",e=>save(item,e.currentTarget),"primary"));
-    controls.append(toggle,reading(item));
+    controls.append(toggle,paperAction(item));
     body.append(controls);
     if(!modal.open)modal.showModal();
     modal.scrollTop=0;
   }
   window.addEventListener("paper-added",({detail:event})=>{
     if(!data)return;
-    for(const item of [...data.items,...ideas])if(item.id===event.item.id)item.personal_id=event.paper.id;
-    if(current && modal.open)detail(current,variant);
+    for(const item of [...data.items,...ideas])if(item.id===event.item.id){
+      item.personal_id=event.paper.id;
+      item.has_fulltext=event.paper.has_fulltext??false;
+    }
+    if(modal.open && current?.id===event.item.id){
+      body.querySelector(".fr-actions .discover-action")?.replaceWith(paperAction(current));
+    }
     render();
   });
   function report(feed,update,date){

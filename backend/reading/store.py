@@ -143,7 +143,7 @@ def list_papers():
         return team.papers()
     with _connection() as db:
         rows = db.execute("""
-            SELECT p.id, p.short_name, p.title, p.venue, p.status, count(b.id) AS block_count
+            SELECT p.id, p.short_name, p.title, p.venue, p.year, p.status, count(b.id) AS block_count
             FROM papers p LEFT JOIN blocks b ON b.paper_id=p.id
             GROUP BY p.id ORDER BY p.short_name COLLATE NOCASE, p.id
         """)
@@ -195,6 +195,26 @@ def get_blocks(paper_id, *, shared_ids=False):
             ORDER BY page, CAST(substr(id, instr(id, '-b') + 2) AS INTEGER)
         """, (paper_id,))
         return [_record(row) for row in rows]
+
+
+def stage_inputs(paper_ids):
+    """Read the same committed blocks and summaries as paper_detail in batches."""
+    ids = list(paper_ids)
+    blocks, saved = {}, {}
+    with _connection() as db:
+        db.execute("BEGIN")
+        for start in range(0, len(ids), 500):
+            batch = ids[start:start + 500]
+            placeholders = ",".join("?" for _ in batch)
+            for row in db.execute(f"SELECT * FROM summaries WHERE paper_id IN ({placeholders})", batch):
+                saved[row["paper_id"]] = _record(row)
+            for row in db.execute(f"""
+                SELECT id, paper_id, page, bbox, kind, en, zh, notes FROM blocks
+                WHERE paper_id IN ({placeholders})
+                ORDER BY paper_id, page, CAST(substr(id, instr(id, '-b') + 2) AS INTEGER)
+            """, batch):
+                blocks.setdefault(row["paper_id"], []).append(_record(row))
+    return blocks, saved
 
 
 def set_summary(paper_id, summary):

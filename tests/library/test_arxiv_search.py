@@ -129,6 +129,32 @@ class SearchTest(unittest.TestCase):
             self.get("unseen", cached_only="1")
         self.fetch.assert_called_once()
 
+    def test_stale_save_requires_explicit_restore_even_with_cached_results(self):
+        self.fetch.return_value = atom(ID)
+        self.get(ID)
+        with self.assertRaises(Problem) as missing:
+            self.save(restore=True)
+        self.assertEqual(missing.exception.code, "expired_result")
+        self.assertEqual(catalog.list_papers(self.db), self.before)
+        self.assertEqual(self.save()["save_status"], "created")
+        catalog.set_paper_status(self.db, PID, "reread")
+        catalog.set_trashed(self.db, PID, True)
+        before = catalog.get_paper(self.db, PID)
+        for options in ({}, {"restore":False}):
+            with self.assertRaises(Problem) as blocked:
+                self.save(**options)
+            self.assertEqual((blocked.exception.status, blocked.exception.code), (409, "in_trash"))
+        for options in ({"restore":1}, {"restore":"true"}, {"restore":None}, {"restore":True, "enrich":True}):
+            with self.assertRaises(Problem) as invalid:
+                self.save(**options)
+            self.assertEqual(invalid.exception.status, 422)
+        self.assertEqual(catalog.get_paper(self.db, PID), before)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(lambda _: self.save(restore=True), range(2)))
+        self.assertCountEqual([p["save_status"] for p in outcomes], ["restored", "existing"])
+        self.assertTrue(all(p["status"] == "reread" and not p["is_trashed"] for p in outcomes))
+        self.fetch.assert_called_once()
+
     def test_explicit_save_only_uses_own_fresh_cached_metadata(self):
         self.fetch.return_value = atom(ID)
         page = self.get("photons")
@@ -331,6 +357,11 @@ class SearchTest(unittest.TestCase):
         self.assertFalse(other["can_enrich"])
         with self.assertRaises(Problem):
             self.save(other["id"], enrich=True)
+        catalog.set_trashed(self.db, pid, True)
+        with self.assertRaises(Problem):
+            self.save(enrich=True)
+        self.assertTrue(catalog.get_paper(self.db, pid)["is_trashed"])
+        catalog.set_trashed(self.db, pid, False)
         for stamp in (None, "1502.99992", ID):
             with closing(sqlite3.connect(self.db)) as conn, conn:
                 conn.execute("UPDATE papers SET arxiv_id=? WHERE id=?", (stamp, pid))

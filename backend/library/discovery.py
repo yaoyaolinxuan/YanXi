@@ -3,13 +3,15 @@
 import json
 import re
 import unicodedata
+from collections import defaultdict
 from contextlib import closing
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
 from backend.shared.profile import get_profile
-from . import init_catalog, paper_store
+from . import init_catalog, paper_store, publication
+from .materials import Problem
 from .openalex_cache import API, WORK_ID, WORK_URL
 
 RECOMMENDATIONS = Path(__file__).resolve().parents[2] / "data" / "recommended-papers.json"
@@ -62,9 +64,9 @@ def _existing(index, record, *, match_title=True):
     return next((index[k] for k in _keys(record) if (match_title or k[0] != "title") and k in index), None)
 
 
-def personal_ids(db, records, *, match_title=True):
+def personal_ids(db, records, *, match_title=True, trashed=False):
     """Map feed IDs to matching personal IDs, including papers previously imported as PDFs."""
-    index = _index(init_catalog.list_papers(db))
+    index = _index(init_catalog.list_papers(db, trashed=trashed))
     return {row["id"]: pid for row in records if (pid := _existing(index, row, match_title=match_title))}
 
 
@@ -95,6 +97,8 @@ def _source(record):
         return "https://arxiv.org/abs/" + record["arxiv_id"]
     if record.get("openreview_forum"):
         return "https://openreview.net/forum?id=" + record["openreview_forum"]
+    if url := init_catalog.pubmed_url(record.get("id") or ""):
+        return url
     if record.get("doi") and not record.get("openalex_id"):
         from urllib.parse import quote
         doi = re.sub(r"^https?://(?:dx\.)?doi\.org/|^doi:\s*", "", record["doi"], flags=re.I)
@@ -140,32 +144,93 @@ def _save_work(conn, paper, record):
                                     {"work": work, "source_url": API + work_id, "fetched_at": timestamp})
 
 
+def _insert_paper(conn, paper, record):
+    """Insert an already validated, new paper inside the caller's identity transaction."""
+    conn.execute("""
+        INSERT INTO papers (id, short_name, title, year, venue, arxiv_id, doi, openreview_forum,
+                            openalex_id, status, is_classic)
+        VALUES (:id,:short_name,:title,:year,:venue,:arxiv_id,:doi,:openreview_forum,
+                :openalex_id,:status,:is_classic)
+    """, paper)
+    _save_work(conn, paper, record)
+    # Some snapshots supplement a missing OpenAlex abstract from DataCite.
+    # Keep this provenance separate from both the work and its reading URL.
+    source = record.get("abstract_source_url") or _source(paper) or _source(record)
+    conn.execute("""
+        INSERT INTO paper_discovery (paper_id,topic,reason,source_url,abstract,authors)
+        VALUES (?,?,?,?,?,?)
+    """, (paper["id"], record.get("topic"), record.get("reason"), source,
+          record.get("abstract"), json.dumps(record.get("authors") or [], ensure_ascii=False)))
+
+
+def save_search_result(conn, record, pid, *, restore, make_paper=_metadata):
+    """Resolve the outcome under the same write lock as the provider's identity check."""
+    if pid is None:
+        if restore:
+            raise Problem(409, "expired_result", "回收站记录有变，请重新检索。")
+        paper = make_paper(record)
+        _insert_paper(conn, paper, record)
+        pid = paper["id"]
+        outcome = "created"
+    else:
+        paper = init_catalog._get_paper(conn, pid)
+        if not paper["is_trashed"]:
+            return dict(paper, is_public=False, save_status="existing")
+        if not restore:
+            raise Problem(409, "in_trash", "这篇论文已在回收站中。如需恢复，请点击「从回收站恢复」。")
+        init_catalog.restore_membership(conn, pid)
+        outcome = "restored"
+    return dict(init_catalog._get_paper(conn, pid), is_public=False, save_status=outcome)
+
+
+def identify_results(conn, items):
+    """Match canonical IDs and verified identifiers. Never fall back to the paper title."""
+    edits = {}
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bibliography'").fetchone():
+        edits = {r[0]:publication._object(r[1]) for r in conn.execute("SELECT source_id,corrections FROM bibliography")}
+    index, trash = defaultdict(set), set()
+    for row in conn.execute("""
+        SELECT p.id,p.arxiv_id,COALESCE(NULLIF(p.doi,''),o.doi) AS doi,t.trashed_at
+        FROM papers p LEFT JOIN paper_trash t ON t.paper_id=p.id
+        LEFT JOIN paper_openalex o ON p.id=o.paper_id AND o.matches_catalog=1
+          AND o.openalex_id IN (p.openalex_id,'https://openalex.org/'||p.openalex_id)
+    """):
+        pid = row["id"]
+        paper = dict(row)
+        for name in ("doi","arxiv_id"):
+            if name in edits.get(pid,{}):
+                paper[name] = edits[pid][name] if isinstance(edits[pid][name],str) else None
+        for key in _keys(paper):
+            index[key].add(pid)
+        if row["trashed_at"]:
+            trash.add(pid)
+    for item in items:
+        matches = set()
+        for key in _keys(item):
+            if key[0] != "title":
+                matches.update(index.get(key,()))
+        pid = next(iter(matches)) if len(matches) == 1 else None
+        item.update(ambiguous=len(matches)>1, personal_id=pid, in_trash=pid in trash)
+
+
+def matching_id(conn, record, *, match_title):
+    index = _index(init_catalog._paper_dict(r) for r in conn.execute(init_catalog.PAPER_SELECT))
+    return _existing(index, record, match_title=match_title)
+
+
 def add_paper(db, record, *, match_title=True):
     """Only call with a server-resolved snapshot/feed record. No network or PDF I/O."""
     if not isinstance(record, dict) or not isinstance(record.get("id"), str):
         raise init_catalog.CatalogProblem(404, "paper_not_found", "没有找到对应的推荐论文。")
     with closing(init_catalog._connect(db)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
-        index = _index(init_catalog._paper_dict(r) for r in conn.execute(init_catalog.PAPER_SELECT))
-        pid = _existing(index, record, match_title=match_title)
-        if not pid:
+        pid = matching_id(conn, record, match_title=match_title)
+        if pid:
+            init_catalog.restore_membership(conn, pid)
+        else:
             paper = _metadata(record)
             pid = paper["id"]
-            conn.execute("""
-                INSERT INTO papers (id, short_name, title, year, venue, arxiv_id, doi, openreview_forum,
-                                    openalex_id, status, is_classic)
-                VALUES (:id,:short_name,:title,:year,:venue,:arxiv_id,:doi,:openreview_forum,
-                        :openalex_id,:status,:is_classic)
-            """, paper)
-            _save_work(conn, paper, record)
-            # Some snapshots supplement a missing OpenAlex abstract from DataCite.
-            # Keep this provenance separate from both the work and its reading URL.
-            source = record.get("abstract_source_url") or _source(paper) or _source(record)
-            conn.execute("""
-                INSERT INTO paper_discovery (paper_id,topic,reason,source_url,abstract,authors)
-                VALUES (?,?,?,?,?,?)
-            """, (pid, record.get("topic"), record.get("reason"), source,
-                  record.get("abstract"), json.dumps(record.get("authors") or [], ensure_ascii=False)))
+            _insert_paper(conn, paper, record)
         return dict(init_catalog._get_paper(conn, pid), is_public=False)
 
 
@@ -204,7 +269,7 @@ def _public_paper(record):
     abstract_source = "OpenAlex 摘要" if paper["openalex_id"] else "推荐目录摘要"
     if record.get("abstract_source_url"):
         abstract_source = "DataCite 摘要"
-    paper.update(is_public=True, is_builtin=False, status=None, has_fulltext=False,
+    paper.update(is_public=True, is_builtin=False, is_trashed=False, status=None, has_fulltext=False,
                  openalex_matches_catalog=True if paper["openalex_id"] else None,
                  work_url=_work_url(paper["openalex_id"]), work_title=paper["title"],
                  cited_by_count=record.get("cited_by_count"), referenced_works=_references(record),
@@ -249,7 +314,7 @@ def _overlay(papers, include_public, records):
                 local[key] = public[key]
 
 
-def catalog_rows(db, conn, tables, include_public=False):
+def catalog_rows(db, conn, tables, include_public=False, *, include_fulltext=False):
     """Read one consistent snapshot. Only metadata with a confirmed work ID can create citations."""
     papers = {r["id"]: init_catalog._paper_dict(r) for r in conn.execute(
         init_catalog.PAPER_SELECT + " ORDER BY p.id")}
@@ -262,8 +327,12 @@ def catalog_rows(db, conn, tables, include_public=False):
         if "paper_fulltext" in tables else {}
     for pid, p in papers.items():
         data = saved.get(pid, {})
+        if include_fulltext:
+            p["has_fulltext"] = bool(paper_store.published_document(db, pid, documents.get(pid)))
         source = data.get("source_url") or ""
         label = "DataCite 摘要" if source.startswith("https://api.datacite.org/") else "推荐来源摘要"
+        if source and source == init_catalog.pubmed_url(pid):
+            label = "PubMed 摘要"
         p.update(is_public=False, topic=data.get("topic"), reason=data.get("reason"),
                  source_url=_source(p) or source, work_url=None,
                  abstract=data.get("abstract") or "", abstract_source=label, abstract_url=source or None)
@@ -281,6 +350,7 @@ def catalog_rows(db, conn, tables, include_public=False):
         if row:
             records.extend(json.loads(row[0])["items"])
     _overlay(papers, include_public, records)
+    papers = {pid: p for pid, p in papers.items() if not p["is_trashed"]}
     keywords = get_profile()["keywords"]
     for p in papers.values():
         p["topic"], p["topic_reason"] = _topic(p, keywords)

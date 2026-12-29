@@ -138,6 +138,45 @@ class PaperStoreTest(unittest.TestCase):
         self.assertTrue(task["result"]["cached"])
         self.assertEqual(paper_store.fulltext(self.db, FORUM)["source"]["filename"], "original.pdf")
 
+    def test_reimport_restores_a_trashed_paper_with_or_without_explicit_id(self):
+        data = example_pdf()
+        first = self.wait(paper_store.enqueue_import(self.db, data, filename="original.pdf"))
+        pid = first["result"]["paper_id"]
+        for explicit in (None, pid):
+            catalog.set_trashed(self.db, pid, True)
+            self.assertEqual(paper_store.source_pdf(self.db, pid).read_bytes(), data)
+            self.assertEqual(catalog.list_papers(self.db, query=pid), [])
+            task = self.wait(paper_store.enqueue_import(self.db, data, paper_id=explicit, filename="again.pdf"))
+            self.assertEqual(task["status"], "succeeded")
+            self.assertEqual(task["result"]["paper_id"], pid)
+            self.assertTrue(task["result"]["cached"])
+            self.assertEqual(catalog.list_papers(self.db, trashed=True), [])
+            paper, = catalog.list_papers(self.db, query=pid)
+            self.assertFalse(paper["is_trashed"])
+
+    def test_stale_download_does_not_queue_fetch_or_revive_trashed_paper(self):
+        catalog.set_trashed(self.db, PREPRINT, True)
+        with patch.object(jobs, "enqueue") as enqueue, self.assertRaises(catalog.CatalogProblem) as blocked:
+            paper_store.enqueue_fetch(self.db, PREPRINT)
+        enqueue.assert_not_called()
+        self.assertEqual((blocked.exception.status, blocked.exception.code), (409, "in_trash"))
+        self.assertTrue(catalog.get_paper(self.db, PREPRINT)["is_trashed"])
+
+    def test_deletion_during_fetch_prevents_attaching_download(self):
+        original = example_pdf()
+
+        def download(url):
+            catalog.set_trashed(self.db, PREPRINT, True)
+            return original, url, "paper.pdf"
+
+        with patch.object(paper_store, "_download_pdf", side_effect=download):
+            task = self.wait(paper_store.enqueue_fetch(self.db, PREPRINT))
+        self.assertEqual(task["status"], "failed")
+        self.assertIn("回收站", task["error"])
+        self.assertTrue(catalog.get_paper(self.db, PREPRINT)["is_trashed"])
+        self.assertFalse(paper_store.has_fulltext(self.db, PREPRINT))
+        self.assertFalse((paper_store._storage(self.db) / hashlib.sha256(original).hexdigest()).exists())
+
     def test_fetch_shares_one_queued_job_and_reuses_cached_original(self):
         data = example_pdf()
         url = "https://arxiv.org/pdf/2411.12345"

@@ -1,5 +1,6 @@
 import {localFetch} from "./local-api.js";
 import {element, safeLink} from "/library.js";
+import {paperUrl} from "./discovery.js";
 
 const originNames = {
   reading: "阅读摘选", extracted: "论文提取",
@@ -37,7 +38,7 @@ function metaList(entries) {
 export function mountComponents(root) {
   root.innerHTML = `
     <h1>组件库</h1>
-    <p class="component-guide">在<a href="#source">阅读工作台</a>打开论文，点击「提取方法组件」，核对原文后即可保存。</p>
+    <p class="component-guide">在<a href="#papers">论文库</a>点击「阅读原文」，再选「提取方法组件」，核对原文后即可保存。</p>
     <div class="component-layout">
       <div class="component-catalog">
         <div class="component-filters" role="search" aria-label="筛选组件">
@@ -175,10 +176,10 @@ export function mountComponents(root) {
     const provenance = card.provenance || card.origin;
     article.dataset.provenance = provenance;
     const badge = element("span", originNames[provenance] || "来源待核对", "component-source");
-    const paper = safeLink(card.paper_name || card.paper_title,
-      "#source?" + new URLSearchParams({paper:card.paper_id}), true);
-    if (paper) paper.title = card.paper_title || card.paper_id;
-    line.append(badge, paper || card.paper_id);
+    const paper = element("a", card.paper_name || card.paper_title || card.paper_id);
+    paper.href = paperUrl(card.paper_id, card.has_fulltext);
+    paper.title = card.paper_title || card.paper_id;
+    line.append(badge, paper);
     if (card.is_new) line.append(element("span", "新产物（未充分验证）", "component-new"));
     const label = element("label", "选择", "component-check");
     const checkbox = element("input");

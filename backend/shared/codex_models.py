@@ -111,7 +111,7 @@ class CodexCLI:
         if not self._slots.acquire(timeout=15):
             raise ModelError("其他模型请求正在处理，请稍后重试。", 503)
         try:
-            with TemporaryDirectory(prefix="yanye-codex-") as folder:
+            with TemporaryDirectory(prefix="yanxi-codex-") as folder:
                 path = Path(folder)
                 result = path / "reply.json"
                 instructions = path / "instructions.md"

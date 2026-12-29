@@ -136,6 +136,36 @@ def test_failures_are_local_and_later_stages_finish(workspace, offline, monkeypa
     assert store.get_paper(PAPER)["status"] == "to_read"
 
 
+def test_retry_recovers_from_model_failure_and_reuses_complete_pages(workspace, offline, monkeypatch):
+    path = workspace / "paper.pdf"
+    path.write_bytes(pdf_bytes("First", "Second"))
+    group, trans = segment.call_json, translate.translate_page
+
+    def unavailable(*args, **kwargs):
+        raise segment.LLMError("未找到 Codex")
+
+    monkeypatch.setattr(segment, "call_json", unavailable)
+    first = pipeline.process_paper(PAPER, path, do_review=False)
+    assert any("未找到 Codex" in error for error in first["errors"])
+    assert json.loads((workspace / "seg/p1.json").read_text())["fallback"]
+    cache = workspace / "tr/p2.json"
+    result = json.loads(cache.read_text())
+    result["blocks"][0]["zh"] = " "
+    cache.write_text(json.dumps(result))
+    translated = []
+
+    def track(n, *args):
+        translated.append(n)
+        return trans(n, *args)
+
+    monkeypatch.setattr(segment, "call_json", group)
+    monkeypatch.setattr(translate, "translate_page", track)
+    assert pipeline.process_paper(PAPER, path, do_review=False)["errors"] == []
+    assert not json.loads((workspace / "seg/p1.json").read_text())["fallback"]
+    assert translated == [2]
+    assert [b["zh"] for b in store.get_blocks(PAPER)] == ["译文 First", "译文 Second"]
+
+
 def test_body_range_and_partial_retry(workspace, offline):
     path = workspace / "paper.pdf"
     path.write_bytes(pdf_bytes("See references below.", "REFERENCES", "Appendix"))
@@ -170,6 +200,102 @@ def wait_done(client, paper_id):
             return
         sleep(0.02)
     pytest.fail("后台任务没有按时结束")
+
+
+def test_deferred_translation_on_mixed_page_and_partial_retry(workspace, offline, monkeypatch):
+    path = workspace / "paper.pdf"
+    with pymupdf.open() as pdf:
+        for lines in (["Introduction"], ["Main experiment"],
+                      ["Conclusion", "References", "[1] Paper cited.", "Appendix A Additional experiments",
+                       "Extra experiment"], ["Results of the additional experiment."]):
+            page = pdf.new_page()
+            for index, line in enumerate(lines):
+                page.insert_text((64, 100 + 50 * index), line)
+        pdf.save(path)
+
+    calls = []
+    original = translate.translate_page
+    entered, release = Event(), Event()
+
+    def attempt(n, rows, *args):
+        calls.append([b["id"] for b in rows])
+        if n == 4 and not release.is_set():
+            entered.set()
+            assert release.wait(5)
+            raise RuntimeError("模拟补译失败")
+        return original(n, rows, *args)
+
+    monkeypatch.setattr(translate, "translate_page", attempt)
+    events = []
+    result = pipeline.process_paper(PAPER, path, do_review=False, on_progress=events.append)
+    assert result["errors"] == []
+    assert sorted(calls) == [["p1-b1"], ["p2-b1"], ["p3-b1"]]
+    assert {e["total"] for e in events if e["stage"] == "translate"} == {3}
+    before = store.get_blocks(PAPER)
+    assert len(before) == 8 and all(b["zh"] for b in before[:3])
+    assert not any(b["zh"] for b in before[3:])
+    saved_summary = store.get_summary(PAPER)
+    qa_cache = workspace / store.qa_cache_filename()
+    qa_cache.write_text("keep")
+    refs = {"kind": "references", "start_id": "p3-b2", "end_id": "p3-b3"}
+    extra = {"kind": "appendix", "start_id": "p3-b4", "end_id": "p4-b1"}
+    url = f"{API}/{PAPER}"
+    with TestClient(app) as client:
+        def request(start):
+            return client.post(url + "/translate-section", json={"start_id": start})
+
+        assert client.get(url).json()["deferred_sections"] == [refs, extra]
+        assert request("p3-b1").status_code == 409
+        assert request("p3-b5").status_code == 409
+        assert request("../path").status_code == 422
+        calls.clear()
+        try:
+            assert request("p3-b4").status_code == 202
+            assert entered.wait(5)
+            assert request("p3-b2").status_code == 409
+            job = client.get(url + "/job").json()
+            assert job["section_start"] == "p3-b4" and job["progress"]["stage"] == "translate_section"
+            assert job["progress"]["total"] == 2 and job["progress"]["done"] == 1
+        finally:
+            release.set()
+        assert {e["stage"] for e in read_events(client, PAPER)} == {"translate_section", "error", "done"}
+        assert "模拟补译失败" in client.get(url + "/job").json()["errors"][0]
+        assert calls == [["p3-b4", "p3-b5"], ["p4-b1"]]
+        assert client.get(url).json()["deferred_sections"] == [refs, extra]
+        calls.clear()
+        assert request("p3-b4").status_code == 202
+        wait_done(client, PAPER)
+        assert calls == [["p4-b1"]]
+        assert request("p3-b4").status_code == 409
+        assert client.get(url).json()["deferred_sections"] == [refs]
+        assert store.get_blocks(PAPER)[:5] == before[:5]
+        assert request("p3-b2").status_code == 202
+        wait_done(client, PAPER)
+        assert calls[-1] == ["p3-b2", "p3-b3"]
+        assert client.get(url).json()["deferred_sections"] == []
+        assert store.get_summary(PAPER) == saved_summary and qa_cache.read_text() == "keep"
+    after = store.get_blocks(PAPER)
+    assert all(b["zh"] for b in after) and after[:3] == before[:3]
+    assert json.loads((workspace / "blocks.json").read_text()) == after
+    assert list(translate.read_page_cache(workspace / "tr/p3.json")) == [f"p3-b{i}" for i in range(1, 6)]
+    calls.clear()
+    assert not pipeline.process_paper(PAPER, path, do_review=False)["errors"]
+    assert calls == [] and store.get_blocks(PAPER) == after
+
+
+def test_explicit_all_completes_partially_cached_page(workspace, offline):
+    path = workspace / "paper.pdf"
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((45, 90), "Main text")
+        page = pdf.new_page()
+        page.insert_text((45, 90), "Conclusion")
+        page.insert_text((45, 160), "References")
+        pdf.save(path)
+    assert not pipeline.process_paper(PAPER, path, do_review=False)["errors"]
+    assert [b["zh"] for b in store.get_blocks(PAPER)] == ["译文 Main text", "译文 Conclusion", ""]
+    assert translate.translate_paper(workspace, pages=[2])[-1]["zh"] == "译文 References"
+    assert not pipeline.process_paper(PAPER, path, pages="all", do_review=False)["errors"]
+    assert all(b["zh"] for b in store.get_blocks(PAPER))
 
 
 def test_upload_reuses_seed_and_running_job(workspace, offline, monkeypatch):
@@ -342,3 +468,49 @@ def test_review_absence_or_failure_does_not_break_reading(workspace, offline, mo
         assert "private error" not in result["review_status"]["message"]
         assert result["blocks"] == data["blocks"]
         assert client.post(API + "/local:missing/review").status_code == 404
+
+
+def test_conclusion_and_postscript_request_payloads_and_manual_notes(workspace, offline, monkeypatch):
+    path = workspace / "paper.pdf"
+    with pymupdf.open() as pdf:
+        for lines in (["Introduction", "6 Conclusions and Future Work", "6.1 Scope", "Our closing thought"],
+                      ["continues here.", "7 Ethics Statement", "SECRET-ONE", "8 Funding", "SECRET-TWO"],
+                      ["SECRET-THREE", "References", "[1] SECRET-REF"]):
+            page = pdf.new_page()
+            for i, line in enumerate(lines):
+                page.insert_text((64, 100 + 50 * i), line)
+        pdf.save(path)
+    original = segment.segment_page
+
+    def grouped(*args, **kwargs):
+        rows = original(*args, **kwargs)
+        for b in rows:
+            if b["en"][0].isdigit() or b["en"] == "References":
+                b["kind"] = "title"
+        return rows
+
+    monkeypatch.setattr(segment, "segment_page", grouped)
+    prompts, terms = [], []
+
+    def translated(prompt, schema, **kwargs):
+        payload = json.loads(prompt.splitlines()[-1])
+        prompts.append(payload)
+        return {"blocks": [{"id": b["id"], "zh": "译文", "notes": []} for b in payload["blocks"]]}
+
+    monkeypatch.setattr(translate, "call_json", translated)
+    monkeypatch.setattr(glossary, "call_json", lambda prompt, schema: terms.append(prompt) or {"terms": []})
+    assert not pipeline.process_paper(PAPER, path, do_review=False)["errors"]
+    assert "SECRET" not in json.dumps([prompts, terms])
+    assert [b["id"] for p in prompts for b in p["blocks"]] == ["p1-b1", "p1-b2", "p1-b3", "p1-b4", "p2-b1"]
+    rows = store.get_blocks(PAPER)
+    rows[7]["zh"] = "人工标题"
+    rows[8]["notes"] = [{"type": "key", "title": "我写的", "body": "请保留"}]
+    store.replace_blocks(PAPER, rows)
+    prompts.clear()
+    result = pipeline.process_paper(PAPER, None, section_start="p2-b4")
+    assert not result["errors"]
+    assert [b["id"] for p in prompts for b in p["blocks"]] == ["p2-b5", "p3-b1"]
+    assert not any(x in json.dumps(prompts) for x in ("SECRET-ONE", "SECRET-REF"))
+    after = store.get_blocks(PAPER)
+    assert after[7]["zh"] == "人工标题" and after[8]["notes"] == rows[8]["notes"]
+    assert after[6]["zh"] == after[-1]["zh"] == ""

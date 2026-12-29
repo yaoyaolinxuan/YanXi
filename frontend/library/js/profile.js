@@ -4,6 +4,7 @@ const $ = selector => root.querySelector(selector);
 const lines = input => input.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
 
 function buildSettings() {
+  document.querySelector(".masthead .profile-label").textContent = "｜ " + (current.name || "通用研究");
   document.getElementById("draft-venues").replaceChildren(...[...new Set([
     ...current.venues, ...current.deadlines.map(d => d.name)
   ])].map(value => new Option(value, value)));

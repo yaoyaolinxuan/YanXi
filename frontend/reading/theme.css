@@ -1,6 +1,6 @@
 /* 书页阅读 · DESIGN.md 1.0.0. Each document also runs on its own server. */
 :root{
-  --body:19px;
+  --body:17px;
   --measure:640px;
   --note:232px;
   --gutter:56px;
@@ -21,5 +21,3 @@
 :root{--c-trans:#4c6b55;--c-key:#4f6584;--c-insight:#77587a;--c-doubt:#9a6427}
 [data-theme="green"]{--c-trans:#3d6457;--c-key:#4a5f80;--c-insight:#6f5574;--c-doubt:#8c5a20}
 [data-theme="night"]{--c-trans:#9dbfa6;--c-key:#9fb2cc;--c-insight:#c4a9c3;--c-doubt:#d9ab72}
-[data-size="s"]{--body:17px}
-[data-size="l"]{--body:21px}

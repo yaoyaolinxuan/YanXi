@@ -8,8 +8,13 @@
 | --- | --- | --- |
 | 修改默认研究方向、标签和术语 | [默认配置](../config/default.json)、[配置读写](../backend/shared/profile.py) | [研究设置测试](../tests/shared/test_profile.py) |
 | 更换批量导入的书目格式 | [CSV 示例](../config/papers.example.csv)、[论文目录](../backend/library/init_catalog.py) | [书目导入测试](../tests/library/test_paper_catalog.py) |
+| 接入检索来源、处理跨库重复记录 | [检索路由](../backend/library/references.py)、[标识匹配](../backend/library/discovery.py)、[多库检索](../frontend/library/js/multi-search.js) | [跨库保存](../tests/library/test_references.py)、[来源返回顺序](../tests/library/multi_search.mjs) |
+| 修改文献导入和导出 | [Zotero](../backend/library/zotero_local.py)、[CSL 和 Obsidian](../backend/library/reference_export.py)、[文献管理](../frontend/library/js/reference-manager.js) | [本机附件边界](../tests/library/test_zotero_local.py)、[导出与卡片](../tests/library/test_references.py) |
+| 维护全文、回收站和阅读进度 | [全文存储](../backend/library/paper_store.py)、[阅读桥接](../backend/reading/team.py)、[处理入口](../frontend/library/js/paper-access.js) | [批量导入](../tests/library/test_batch_import.py)、[独立状态](../tests/reading/test_status_separation.py) |
 | 调整前沿检索和选文 | [前沿服务](../backend/library/frontier.py)、[前沿页面](../frontend/library/js/frontier.js) | [前沿测试](../tests/library/test_frontier.py) |
 | 调整精读、问答或审稿 | [阅读后端](../backend/reading/)、[提示词](../backend/reading/prompts/)、[阅读页面](../frontend/reading/) | [阅读测试和样例](../tests/reading/) |
+| 调整实验结果导入和对比 | [实验记录](../backend/library/experiments.py)、[统计规则](../backend/library/experiment_comparison.py)、[对比页面](../frontend/library/js/experiment-comparison.js) | [结果对比](../tests/library/test_experiment_comparison.py)、[写作引用](../tests/library/test_experiment_writing.py) |
+| 更新「模型设置 → 项目 Skill 库」 | [公开功能索引](../frontend/library/project-skills.json)、[展示和跳转](../frontend/library/js/project-skills.js) | [检查页面入口和来源路径](../tests/frontend/test_project_skills.py) |
 | 修改草稿、素材或导出 | [写作和文献服务](../backend/library/)、[写作台](../frontend/library/js/writer.js) | [文献与写作测试](../tests/library/)、[浏览器测试](../tests/browser/) |
 
 个人偏好可以直接在「研究设置」中修改。给课题组分发预设时，只提交需要共享的默认值。个人数据、书目和本机设置的路径见[数据与备份](../README.md#数据与备份)。
@@ -21,21 +26,37 @@
 - [frontend/reading/](../frontend/reading/) 通过 `/reading/` 提供独立的阅读页面。[frontend/shared/](../frontend/shared/) 放跨页面的外观设置。[KaTeX](../frontend/vendor/katex/) 随仓库提供，包括字体和[原始许可证](../frontend/vendor/katex/LICENSE)，渲染公式时无需联网。
 - [scripts/](../scripts/) 包含 Windows 和 macOS 启动文件、[数据收集脚本](../scripts/collect_experiments.py)和[前沿刷新脚本](../scripts/refresh_frontier.py)。命令行参数可用 `python -m scripts.collect_experiments --help` 和 `python -m scripts.refresh_frontier --help` 查看。
 
+## 数据与接口约定
+
+- 新工作区使用 [通用配置](../config/default.json) 和空论文库。测试可在临时目录生成题录和 PDF，保持 `data/`、个人配置和实验输出独立。项目 Skill 库只读取随项目发布的功能清单。
+- 统一入口默认在 `127.0.0.1:8780` 提供服务。浏览器请求经 [local-api.js](../frontend/library/js/local-api.js) 调用本机接口，写请求受 [来源检查](../backend/shared/local_requests.py) 保护。Obsidian 回链使用工作台对外显示的端口，自定义端口时也应指向同一实例。
+- `/api/library/references/` 下的检索、保存和导出均用 POST。arXiv 与 PubMed 通过各自的检索缓存保存。其他来源保存时提交服务端签发的短期令牌。Obsidian 先预览、后凭预览版本新建，保留已有文件。检索和附件目录的环境变量见[可选的检索配置](../README.md#可选的检索配置)。
+- 论文库区分题录、当前全文和回收站。阅读工作台只列出未移入回收站且有本机全文的论文。用 `paper_store.available_documents` 获取论文和全文版本的对应关系。个人阅读标记独立保存，摘要、翻译、精读和审稿进度按当前全文核对。
+- 实验台接受已有结果，导入前可预览。`POST /api/library/experiments/compare` 读取选中的记录和版本，按实测指标、单位和固定参数分组。公开版不执行训练任务。
+- 统一工作台的 AI 导读使用模型设置。只有独立调用前沿模块、启用导读且未传入模型服务时，才会读取 `YANXI_BRIEF_URL`、`YANXI_BRIEF_MODEL` 和 `YANXI_BRIEF_KEY`。三项需同时配置，请使用可信服务。定时刷新脚本关闭模型导读。
+
 ## 本地测试
 
 使用 Python 3.12，先按首页说明创建虚拟环境。在根目录激活它，macOS 和 Linux 使用 `source .venv/bin/activate`，Windows PowerShell 使用 `.\.venv\Scripts\Activate.ps1`。日常使用只需安装 [运行依赖](../requirements.txt)。开发测试使用 [开发依赖](../requirements-dev.txt)，其中已包含运行依赖。
 
+先安装测试依赖。以下命令用模拟检索结果、临时数据和本地页面逻辑验证主要功能，无需启动日常工作台、Chrome 或外部模型。
+
 ```bash
 python -m pip install -r requirements-dev.txt
-python -m pytest -q -rs
-node --test tests/frontend/local_api.mjs
+python -m pytest -q tests/library/test_references.py tests/library/test_metadata_sources.py tests/library/test_zotero_local.py tests/library/test_pubmed_search.py tests/library/test_arxiv_search.py
+python -m pytest -q tests/library/test_batch_import.py tests/library/test_experiment_comparison.py tests/reading/test_status_separation.py tests/reading/test_prepare_modes.py tests/frontend/test_project_skills.py
+node --test tests/frontend/local_api.mjs tests/library/multi_search.mjs tests/reading/position.mjs tests/reading/review_controls.mjs
 ```
+
+运行 `python -m pytest -q -rs --ignore=tests/browser` 可检查浏览器目录以外的 Python 测试，部分集成测试会短暂监听本机端口。运行 `python -m pytest -q -rs` 可包含浏览器导出测试，浏览器准备见下节。
 
 [集成测试](../tests/integration/)覆盖启动、服务间的数据传递和本机请求校验。[前端测试](../tests/frontend/)检查静态资源和断连提示。Node.js 仅用于测试，推荐使用 22.12 或更高版本。`draft_conversion.mjs` 由 Python 测试注入样例后执行。
 
 ### 浏览器验证
 
-建议在没有个人资料的干净副本中执行。安装 Chrome 或 Chromium，将 `CHROME` 环境变量设为浏览器可执行文件的完整路径。例如在 macOS 上运行 `export CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`。设置好后再运行上面的 pytest，检查末尾的跳过原因，确保包含导出下载测试。
+建议在没有个人资料的干净副本中执行。安装 Chrome 或 Chromium，将 `CHROME` 环境变量设为浏览器可执行文件的完整路径。例如在 macOS 上运行 `export CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`。设置好后运行 `python -m pytest -q -rs tests/browser/test_draft_export.py`，查看跳过原因，确认实际执行了下载测试。
+
+[测试启动器](../tests/browser/writer_cdp.py) 为无头浏览器创建临时用户目录，在 macOS 上仅为测试进程添加 `--use-mock-keychain`。日常 Chrome 保持原设置。若出现钥匙串提示，请停止该项测试，核对启动参数和临时用户目录。
 
 以下五个脚本需要单独运行。它们使用临时工作区和本地浏览器，覆盖总览导航、知识图谱、主题显示、论文筛选、批量导入、arXiv 检索、研究设置、阅读问答、草稿恢复和指标排名。
 

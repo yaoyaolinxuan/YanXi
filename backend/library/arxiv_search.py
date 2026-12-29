@@ -277,18 +277,20 @@ def _page(db, query, page, sort, *, cached_only=False):
             _network_lock.release()
     # Recompute local state on every view, even for cached results.
     personal = discovery.personal_ids(db, result["items"], match_title=False)
+    trash = discovery.personal_ids(db, result["items"], match_title=False, trashed=True)
     with closing(init_catalog._connect(db)) as conn:
         for item in result["items"]:
             pid = personal.get(item["id"])
             plan = _enrichment(conn, item) if pid and pid.startswith("local:") else None
-            item.update(personal_id=pid, has_fulltext=bool(pid and paper_store.has_fulltext(db, pid)),
+            item.update(personal_id=pid, in_trash=not pid and item["id"] in trash, has_fulltext=bool(pid and paper_store.has_fulltext(db, pid)),
                         can_enrich=bool(plan and plan[0] == pid))
     return dict(result, page=page)
 
 
 def _resolve(db, data):
     if (not isinstance(data, dict) or not isinstance(data.get("id"), str)
-            or set(data) - {"id", "enrich"} or data.get("enrich", True) is not True):
+            or set(data) - {"id", "enrich", "restore"} or data.get("enrich", True) is not True
+            or type(data.get("restore", False)) is not bool or ("restore" in data and "enrich" in data)):
         raise Problem(422, "invalid_result", "请选择检索结果中的论文。")
     with _cache_lock:
         now = time.monotonic()
@@ -302,25 +304,31 @@ def _resolve(db, data):
 
 def _local_records(db):
     """Search only this workspace's saved catalog, recommendations and latest frontier edition."""
+    trashed = set()
     with closing(init_catalog._connect(db)) as conn:
         for row in conn.execute("""
-            SELECT p.arxiv_id, p.doi, p.title, p.short_name, p.year,
+            SELECT t.trashed_at, p.arxiv_id, p.doi, p.title, p.short_name, p.year,
                    COALESCE(NULLIF(d.authors, '[]'), o.authors) AS authors,
                    COALESCE(NULLIF(d.abstract, ''), o.abstract) AS abstract,
                    CASE WHEN d.abstract <> '' THEN d.source_url ELSE o.source_url END AS source_url
-            FROM papers p
+            FROM papers p LEFT JOIN paper_trash t ON t.paper_id=p.id
             LEFT JOIN paper_discovery d ON d.paper_id=p.id
             LEFT JOIN paper_openalex o ON o.paper_id=p.id AND o.matches_catalog=1
                 AND o.openalex_id IN (p.openalex_id, 'https://openalex.org/' || p.openalex_id)
             WHERE p.arxiv_id IS NOT NULL OR p.doi LIKE '10.48550/arxiv.%' ORDER BY p.id
         """):
+            if row["trashed_at"] is not None:
+                trashed.add(init_catalog.arxiv_id_for(row))
+                continue
             try:
                 authors = json.loads(row["authors"] or "[]")
             except ValueError:
                 authors = []
             yield dict(row, authors=authors if isinstance(authors, list) else [])
-    yield from discovery.recommendations().values()
-    yield from frontier.get_feed(db, refresh=False)["items"]
+    for records in (discovery.recommendations().values(), frontier.get_feed(db, refresh=False)["items"]):
+        for record in records:
+            if init_catalog.arxiv_id_for(record) not in trashed:
+                yield record
 
 
 def _local_page(db, field, words, start, sort):
@@ -363,9 +371,9 @@ def _enrichment(conn, item):
         return None
     aid = item["arxiv_id"]
     rows = conn.execute("""
-        SELECT p.id, p.arxiv_id, p.year, p.venue, p.title, p.short_name,
+        SELECT p.id, p.arxiv_id, p.year, p.venue, p.title, p.short_name, t.trashed_at,
                d.authors, d.abstract, d.source_url, o.authors AS oa_authors, o.abstract AS oa_abstract
-        FROM papers p
+        FROM papers p LEFT JOIN paper_trash t ON t.paper_id=p.id
         LEFT JOIN paper_discovery d ON d.paper_id=p.id
         LEFT JOIN paper_openalex o ON o.paper_id=p.id AND o.matches_catalog=1
         WHERE p.id=? OR lower(p.arxiv_id)=? OR lower(p.arxiv_id) GLOB ?
@@ -375,7 +383,7 @@ def _enrichment(conn, item):
         return None
     row = rows[0]
     pid = row["id"]
-    if not pid.startswith("local:") or _identifier(row["arxiv_id"] or "") != aid:
+    if row["trashed_at"] is not None or not pid.startswith("local:") or _identifier(row["arxiv_id"] or "") != aid:
         return None
     edits = {}
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bibliography'").fetchone():
@@ -455,5 +463,10 @@ def route(db, method, rest, params, data):
         item = _resolve(db, data)
         if data.get("enrich"):
             return 200, _enrich(db, item)
-        return 200, discovery.add_paper(db, item, match_title=False)
+        with closing(init_catalog._connect(db)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            pid = discovery.matching_id(conn, item, match_title=False)
+            paper = discovery.save_search_result(conn, item, pid, restore=data.get("restore", False))
+        paper["has_fulltext"] = paper_store.has_fulltext(db, paper["id"])
+        return 200, paper
     raise Problem(404, "not_found", "接口不存在。")

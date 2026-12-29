@@ -2,6 +2,7 @@ import {openWritingAssistant} from "./ai-writing.js";
 import {openFigureEditor} from "./figure-editor.js";
 import {copyText,serializeBlocks,hasPrivateSetting} from "./draft-export.js";
 import {localFetch} from "./local-api.js";
+import {openComparison} from "./experiment-comparison.js";
 
 const endpoint = "/api/library/experiments";
 const draftsURL = "/api/library/drafts";
@@ -598,7 +599,13 @@ export function mountExperiments({root,sidebar,getDraft,save,insertBlock,openFlo
       else location.hash = hash;
     }
 
-    const title = group(el("h1","实验台"),group(link("返回写作台","#write","button"),
+    const compare = button("对比分析", () => openComparison([...catalog.values()], opened, {
+      modal:dialog("对比分析"), button,field,select,hint,group,versionLabel,sourceType,defaultDirection,
+      load:payload => request(endpoint+"/compare",payload),
+      url:row => route({...context,id:row.id,version:row.version})
+    }));
+    compare.disabled = true;
+    const title = group(el("h1","实验台"),group(link("返回写作台","#write","button"),compare,
       button("导入研究数据", () => openImport(null,imported),"primary")));
     title.classList.add("exp-title");
     const contextBar = el("div",undefined,"exp-context");
@@ -746,6 +753,7 @@ export function mountExperiments({root,sidebar,getDraft,save,insertBlock,openFlo
         if (initial) renderContext();
         const old = [...catalog.values()];
         setCatalog(items);
+        compare.disabled = false;
         if (initial || JSON.stringify(old) !== JSON.stringify(items)) drawList(!initial);
         if (initial && params.has("id") && !catalog.has(params.get("id"))) {
           note.prepend("未找到该实验，请核对来源。");

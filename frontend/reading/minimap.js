@@ -11,7 +11,7 @@ function mapBox(page, bbox) {
   return right > x && bottom > y ? { x, y, right, bottom } : null;
 }
 
-function createReadingMinimap(paperId, onJump) {
+function createReadingMinimap(paperId, onJump, onPosition) {
   const root = document.querySelector("#pdf-map");
   const toggle = document.querySelector("#map-toggle");
   const count = document.querySelector("#map-count");
@@ -21,6 +21,7 @@ function createReadingMinimap(paperId, onJump) {
   const pages = new Map();
   const regions = new Map();
   let current, pinned, frame, loading, enabled = false;
+  let lastAnchor, edition = 0;
   let reading = [], blocks = [];
 
   // 仅请求视窗附近的原页，远离视窗后释放大图。
@@ -61,7 +62,8 @@ function createReadingMinimap(paperId, onJump) {
 
   function sync() {
     frame = null;
-    if (root.hidden || !pages.size) return;
+    // Reading position also works when the PDF rail is collapsed or unavailable.
+    if (!innerHeight || !innerWidth || (window.frameElement && !window.frameElement.getClientRects().length)) return;
     // 在侧栏浏览别页后继续读正文，重新把当前位置带回视野。
     const thumb = current?.page.button;
     if (thumb && list.clientHeight) {
@@ -69,7 +71,14 @@ function createReadingMinimap(paperId, onJump) {
       if (top >= list.clientHeight || top + thumb.offsetHeight <= 0) center(current.page);
     }
     // 点击出处时保留精确选择，包括滚动已到底、无法顶格显示的短段落。
+    const heightShift = pinned && Math.abs(pinned.height - document.documentElement.scrollHeight);
+    if (heightShift && !pinned.userScroll && Math.abs(scrollY - pinned.y) <= heightShift + 1) {
+      // Late image/font layout can move a short final paragraph even at the scroll limit.
+      const rect = document.getElementById(pinned.id)?.getBoundingClientRect();
+      if (rect && rect.top < innerHeight && rect.bottom > 0) restoreAnchor();
+    }
     if (pinned && Math.abs(scrollY - pinned.y) <= 1) {
+      track(pinned.id);
       show(regions.get(pinned.id));
       return;
     }
@@ -84,11 +93,12 @@ function createReadingMinimap(paperId, onJump) {
     const last = reading.at(-1);
     const atEnd = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
     const hit = atEnd ? last : reading[Math.max(0, lo - 1)];
+    track(hit?.id);
     show(regions.get(hit?.id));
   }
 
   function schedule() {
-    if (!frame && !root.hidden) frame = requestAnimationFrame(sync);
+    if (!frame) frame = requestAnimationFrame(sync);
   }
 
   function setOpen(open) {
@@ -99,9 +109,39 @@ function createReadingMinimap(paperId, onJump) {
     if (open) center(current?.page);
   }
 
+  function track(id) {
+    const node = id && document.getElementById(id);
+    lastAnchor = node ? {id, top:node.getBoundingClientRect().top} : null;
+    onPosition(id, pages.size);
+  }
+
   function pin(id) {
-    pinned = { id, y: scrollY };
+    pinned = { id, y: scrollY, height: document.documentElement.scrollHeight };
+    track(id);
     schedule();
+  }
+
+  function restoreAnchor() {
+    if (!lastAnchor || !innerWidth || !innerHeight) return;
+    const {id, top} = lastAnchor;
+    const node = document.getElementById(id);
+    if (!node || !node.offsetHeight) return;
+    const target = Math.max(64 - node.offsetHeight, Math.min(top, innerHeight * .5));
+    window.scrollBy(0, node.getBoundingClientRect().top - target);
+    pin(id);
+  }
+
+  function reset() {
+    ++edition;
+    images.disconnect();
+    list.replaceChildren();
+    pages.clear();
+    regions.clear();
+    count.textContent = "";
+    reading = blocks = [];
+    current = pinned = lastAnchor = null;
+    loading = enabled = false;
+    preview.hidden = root.hidden = true;
   }
 
   function closest(page, event) {
@@ -185,28 +225,32 @@ function createReadingMinimap(paperId, onJump) {
     enabled = Boolean(paper?.has_fulltext && blocks.length);
     if (!enabled || loading) return;
     if (pages.size) return indexBlocks();
+    const pendingEdition = edition;
     loading = true;
     try {
       const result = await fetch("/api/library/papers/" + encodeURIComponent(paperId) + "/fulltext");
       if (!result.ok) throw new Error("原页暂不可用");
       const data = await result.json();
+      if (pendingEdition !== edition) return;
       if (!data.pages?.length) throw new Error("暂无原页");
       for (const page of data.pages) makePage(page);
       count.textContent = pages.size + " 页";
       indexBlocks();
     } catch {
+      if (pendingEdition !== edition) return;
       // 原页不可用时，不阻断精读、目录、引文跳转和问答。
       enabled = false;
       root.hidden = true;
     } finally {
-      loading = false;
+      if (pendingEdition === edition) loading = false;
     }
   }
 
   function section(visible, review) {
     root.hidden = !enabled || review;
     preview.hidden = true;
-    pinned = null;
+    if (!visible.some(block => block.id === pinned?.id)) pinned = null;
+    if (!visible.some(block => block.id === lastAnchor?.id)) lastAnchor = null;
     reading = visible.map(({ id }) => ({ id, node: document.getElementById(id) })).filter(item => item.node);
     schedule();
   }
@@ -223,11 +267,16 @@ function createReadingMinimap(paperId, onJump) {
     if (compact.matches && !list.hidden && !root.contains(event.target)) setOpen(false);
   });
   list.addEventListener("scroll", () => { preview.hidden = true; });
+  function intendScroll() { if (pinned) pinned.userScroll = true; }
+  for (const type of ["wheel", "touchmove"]) window.addEventListener(type, intendScroll, {passive:true});
+  document.addEventListener("keydown", event => {
+    if (["PageDown", "PageUp", "ArrowDown", "ArrowUp", "Home", "End", " "].includes(event.key)) intendScroll();
+  });
   window.addEventListener("scroll", () => {
     preview.hidden = true;
     schedule();
   }, { passive: true });
   new ResizeObserver(schedule).observe(document.querySelector("#pages"));
   new ResizeObserver(() => center(current?.page)).observe(list);
-  return { update, section, pin };
+  return { update, section, pin, reset, restoreAnchor };
 }

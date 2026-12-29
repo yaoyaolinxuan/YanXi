@@ -46,10 +46,25 @@ def test_duplicate_keeps_existing_status_filename_and_pdf(db):
     pid = batch(db, content)
     catalog.set_paper_status(db, pid, "deep_read")
     assert batch(db, content, "duplicate", "renamed.pdf") == pid
+    catalog.set_trashed(db, pid, True)
+    assert batch(db, content, "restored", "again.pdf") == pid
     assert catalog.get_paper(db, pid)["status"] == "deep_read"
     assert paper_store.fulltext(db, pid)["source"]["filename"] == "paper.pdf"
     assert paper_store.source_pdf(db, pid).read_bytes() == content
     assert len(catalog.list_papers(db)) == 1
+
+
+def test_batch_prefers_live_attachment_over_trashed_alias(db):
+    content = example_pdf()
+    live = batch(db, content)
+    alias = "arxiv:2411.12345"
+    catalog.upsert_paper(db, dict(id=alias, title="River sampling", short_name="Rivers",
+                                  year=2024, venue="Field Studies"))
+    wait(db, paper_store.enqueue_import(db, content, filename="alias.pdf", paper_id=alias))
+    catalog.set_trashed(db, alias, True)
+    assert batch(db, content, "duplicate") == live
+    assert catalog.get_paper(db, alias)["is_trashed"]
+    assert paper_store.fulltext(db, alias)["source"]["filename"] == "alias.pdf"
 
 
 @pytest.mark.parametrize("pid", ["arxiv:2411.12345", "doi:10.48550/arxiv.2411.12345", "doi:10.48550/arxiv.2411.12345v1"])
@@ -59,7 +74,10 @@ def test_conflict_preserves_original_and_allows_explicit_single_file_replacement
     original = example_pdf(stamp="arXiv:2411.12345v1 [cs.LG]")
     revision = example_pdf(stamp="arXiv:2411.12345v3 [cs.LG]")
     assert batch(db, original) == pid
-    assert batch(db, revision, "conflict") == pid
+    for trashed in (False, True):
+        catalog.set_trashed(db, pid, trashed)
+        assert batch(db, revision, "conflict") == pid
+        assert catalog.get_paper(db, pid)["is_trashed"] is trashed
     assert paper_store.source_pdf(db, pid).read_bytes() == original
     assert not (paper_store._storage(db) / hashlib.sha256(revision).hexdigest()).exists()
     with pytest.raises(catalog.CatalogProblem, match="批量导入"):

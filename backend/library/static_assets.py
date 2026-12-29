@@ -11,22 +11,23 @@ CSS = "text/css; charset=utf-8"
 # JS modules use relative imports. Keep their public URLs at the same level.
 MODULES = (
     "ai-writing", "bibliography", "components", "deadlines", "discovery",
-    "draft-export", "draft-library", "draft-serialize", "experiment-review",
+    "draft-export", "draft-library", "draft-serialize", "experiment-review", "experiment-comparison",
     "experiments", "figure-editor", "figure-gallery", "formula", "frontier",
     "full-reader", "graph-canvas", "library", "local-api", "material-tools",
-    "model-settings", "overview", "paper-graph", "paper-import", "paper-intake", "paper-map", "profile",
-    "reader", "reading-components", "reading-home", "vector-editor", "workspace",
+    "model-settings", "multi-search", "overview", "paper-access", "paper-graph", "paper-import", "paper-intake", "paper-map", "profile",
+    "project-skills", "reference-manager", "reader", "reading-components", "reading-home", "vector-editor", "workspace",
     "writer", "writing-body",
 )
 STYLES = (
     "bibliography", "components", "deadlines", "draft-library", "experiments",
     "frontier", "full-reader", "material-tools", "model-settings", "overview", "paper-graph",
-    "paper-intake", "profile", "reader", "reading-home", "style", "vector-editor", "writer",
+    "paper-intake", "profile", "reference-manager", "reader", "reading-home", "style", "vector-editor", "writer",
     "writing-body",
 )
 
 FILES = {
     "/": (LIBRARY / "index.html", "text/html; charset=utf-8"),
+    "/project-skills.json": (LIBRARY / "project-skills.json", "application/json; charset=utf-8"),
     "/appearance.js": (FRONTEND / "shared" / "appearance.js", JS),
     "/katex/katex.mjs": (KATEX / "katex.mjs", JS),
     "/katex/katex.min.css": (KATEX / "katex.min.css", CSS),

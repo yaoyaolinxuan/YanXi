@@ -1,8 +1,8 @@
 /* 侧栏优先使用正文外的页边，收起或打开问答时恢复原有的阅读宽度。 */
 #reader.qa-open #pdf-map { display: none; }
 #pdf-map {
-  position: sticky; top: 12px; z-index: 1; min-width: 0;
-  display: flex; flex-direction: column; height: calc(100dvh - 108px);
+  position: sticky; top: var(--reading-offset); z-index: 1; min-width: 0;
+  display: flex; flex-direction: column; height: calc(100dvh - var(--reading-offset) - 96px);
   color: var(--muted); font-variant-numeric: lining-nums tabular-nums;
 }
 #map-toggle {
@@ -50,8 +50,8 @@
     max-width: calc(var(--frame) + var(--note) + var(--gutter) + 180px);
   }
   #reader:not(.qa-open) .reading-layout:has(#pdf-map:not([hidden]) #map-pages:not([hidden])) {
-    grid-template-columns: clamp(180px, 17cqi, var(--note)) minmax(0, 1fr) clamp(124px, 10.6cqi, 148px);
-    gap: clamp(20px, 3cqi, 40px);
+    grid-template-columns: var(--toc-width, var(--note)) minmax(0, 1fr) var(--rail-width, 136px);
+    gap: var(--column-gap, 24px);
   }
 }
 #pdf-map:has(#map-pages[hidden]) {

@@ -156,6 +156,67 @@ def test_validation_retry_and_fallback(paper, monkeypatch, recover):
         ]
 
 
+def test_deferred_sections_keep_body_and_original_order_on_mixed_page():
+    # Existing translations must not change the original section boundaries.
+    blocks = [
+        {"id": f"p10-b{i}", "kind": "text", "en": text, "zh": "已翻译"}
+        for i, text in enumerate((
+            "GenAI Usage Disclosure", "The authors used a grammar checker.", "References",
+            "A survey on time-series pre-trained models. arXiv 2025.", "A. Dataset Statistics",
+            "B. Additional Experiments", "More results follow.",
+        ), 1)
+    ]
+    assert segment.deferred_sections(blocks) == [
+        {"kind": "references", "start_id": "p10-b3", "end_id": "p10-b4"},
+        {"kind": "appendix", "start_id": "p10-b5", "end_id": "p10-b7"},
+    ]
+
+
+@pytest.mark.parametrize("heading", ["REFERENCES", "7. Bibliography", "参考文献：", "参 考 文 献"])
+def test_deferred_sections_appendix_before_references(heading):
+    blocks = [{"id": "a", "en": "Supplementary Material"},
+              {"id": "b", "en": "A. Additional Experiments"},
+              {"id": "c", "en": heading}, {"id": "d", "en": "[1] Cited paper."}]
+    assert segment.deferred_sections(blocks) == [
+        {"kind": "appendix", "start_id": "a", "end_id": "b"},
+        {"kind": "references", "start_id": "c", "end_id": "d"},
+    ]
+
+
+@pytest.mark.parametrize("heading", [
+    "Appendix", "Appendices", "Appendix A Additional experiments", "Appendix A: Additional Experiments",
+    "Appendix A. Additional Experiments", "附录 A 补充实验", "附录A 补充实验", "附录A：补充实验",
+    "A. Additional Experiments", "Supplementary Information", "附录 A", "补充实验",
+])
+def test_deferred_sections_explicit_appendix_without_references(heading):
+    assert segment.deferred_sections([{"id": "extra", "en": heading}]) == [
+        {"kind": "appendix", "start_id": "extra", "end_id": "extra"},
+    ]
+
+
+@pytest.mark.parametrize("heading", ["CONTENTS", "A MORE RELATED WORK", "A Implementation Details", "A Appendix"])
+def test_deferred_sections_split_appendix_after_references(heading):
+    blocks = [{"id": "p11-b5", "en": "REFERENCES"}, {"id": "p16-b2", "en": "A. Smith et al. 2020."},
+              {"id": "p17-b1", "en": heading}, {"id": "p19-b1", "en": "A RELATED WORK"}]
+    assert segment.deferred_sections(blocks) == [
+        {"kind": "references", "start_id": "p11-b5", "end_id": "p16-b2"},
+        {"kind": "appendix", "start_id": "p17-b1", "end_id": "p19-b1"},
+    ]
+
+
+def test_deferred_sections_ignore_mentions_and_main_experiments():
+    blocks = [{"id": str(i), "en": text, "zh": "参考文献"} for i, text in enumerate((
+        "A Hierarchical Structure-Enhanced Model", "Contents", "References . . . 10",
+        "References to related research", "Appendix A provides the full experimental setup.",
+        "See Appendix A", "3.3 RQ2: Ablation study", "A. Ablation Study", "4. Additional Experiments",
+        "Ablation experiments", "4.2 Supplementary Experiments", "4.3 补充实验",
+        "正文见附录", "本文的参考文献如下。", "消融实验", "Conclusion",
+    ))]
+    blocks.append({"id": "f", "kind": "figure", "en": "Appendix"})
+    assert segment.deferred_sections(blocks) == []
+    assert segment.deferred_sections([]) == []
+
+
 def test_validation_reports_all_errors():
     groups = [{"members": ["r1", "r1", "r9"], "caption": ["r2"], "kind": "figure"}]
     issues = "\n".join(segment.validate(["r1", "r2"], groups))

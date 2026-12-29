@@ -11,10 +11,11 @@ import re
 import sqlite3
 from collections import Counter, defaultdict
 from contextlib import closing
+from datetime import date
 from itertools import combinations
 from pathlib import Path
 
-from . import discovery
+from . import discovery, publication
 from .openalex_cache import API, WORK_URL
 
 
@@ -24,19 +25,60 @@ def _read(db, include_public=False):
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN")
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        papers = discovery.catalog_rows(db, conn, tables, include_public=include_public)
+        papers = discovery.catalog_rows(db, conn, tables, include_public=include_public, include_fulltext=True)
+        corrections = dict(conn.execute("SELECT source_id,corrections FROM bibliography")) \
+            if "bibliography" in tables else {}
+        works = {row["paper_id"]: row for row in conn.execute("""
+            SELECT paper_id,openalex_id,publication_year,publication_date,doi
+            FROM paper_openalex WHERE matches_catalog=1""")}
+        for pid, p in papers.items():
+            p["timeline"] = _timeline(p, publication._object(corrections.get(pid)), works.get(pid))
         components = conn.execute("""
             SELECT id,paper_id,name,canonical FROM components ORDER BY canonical,paper_id,id
         """).fetchall() if "components" in tables else []
     return papers, components
 
 
+def _timeline(paper, edit, work):
+    """Keep each date's attribution. A catalog year can describe a different edition."""
+    dates = []
+
+    def add(value, source, url=None):
+        value = str(value or "")
+        if not re.fullmatch(r"[1-9]\d{3}(?:-\d{2}-\d{2})?", value):
+            return
+        if len(value) > 4:
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                return
+        dates.append({"value": value, "source": source, **({"url": url} if url else {})})
+
+    add(edit.get("year"), "题录修订")
+    kind = publication.classify(paper.get("venue"))
+    edition = {"preprint":"预印本", "article":"期刊", "inproceedings":"会议"}.get(kind)
+    label = "推荐题录" if paper["is_public"] else "论文库题录"
+    add(paper.get("year"), label + (" · " + edition if edition else ""))
+    url = paper["work_url"]
+    if (work and paper.get("openalex_matches_catalog") and work["openalex_id"] == url
+            and WORK_URL.fullmatch(url or "")):
+        label = "OpenAlex"
+        if "10.48550/arxiv." in (work["doi"] or "").casefold():
+            label += " · 预印本"
+        before = len(dates)
+        add(work["publication_date"], label, url)
+        if len(dates) == before or str(work["publication_year"]) != dates[-1]["value"][:4]:
+            add(work["publication_year"], label, url)
+    years = [int(item["value"][:4]) for item in dates]
+    return {"year": years[0] if years else None, "dates": dates, "conflict": len(set(years)) > 1}
+
+
 def _node(paper):
     group = ("public" if paper["is_public"] else "classic" if paper["is_classic"]
              else "unread" if paper["status"] == "to_read" else "read")
-    keys = ("id", "short_name", "title", "year", "venue", "status", "is_classic", "is_public",
+    keys = ("id", "short_name", "title", "year", "venue", "status", "is_classic", "is_public", "has_fulltext",
             "topic", "topic_reason", "cited_by_count", "reason", "source_url")
-    return dict(group=group, **{key: paper[key] for key in keys})
+    return dict(group=group, timeline=paper["timeline"], **{key: paper[key] for key in keys})
 
 
 def _evidence(pid, source, quote, url=None):
@@ -169,7 +211,13 @@ def _similarities(papers):
                        evidence=[_excerpt(papers[i], terms[0]) for i in pair])
 
 
-def build_graph(db, include_public=False):
+def build_graph(db, include_public=False, *, reading_only=False):
     papers, components = _read(db, include_public=include_public)
+    # Resolve ambiguous OpenAlex identifiers against the whole catalog, even when
+    # only one of the possible targets has a PDF. Rank similar papers within the view.
+    citations = _citations(papers)
+    if reading_only:
+        papers = {pid: p for pid, p in papers.items() if p["has_fulltext"] and not p["is_public"]}
+        citations = [e for e in citations if e["source"] in papers and e["target"] in papers]
     return {"nodes": [_node(paper) for paper in papers.values()],
-            "edges": [*_citations(papers), *_shared_components(papers, components), *_similarities(papers)]}
+            "edges": [*citations, *_shared_components(papers, components), *_similarities(papers)]}

@@ -19,15 +19,18 @@ DB = ROOT / "data" / "research.sqlite3"
 STATUSES = ("to_read", "skimmed", "deep_read", "reread")
 ARXIV_ID = re.compile(r"([0-9]{4}\.[0-9]{4,5}|[a-z][a-z0-9.-]*/[0-9]{7})(?:v[1-9][0-9]*)?", re.IGNORECASE)
 OPENREVIEW_ID = re.compile(r"[a-zA-Z0-9_-]+")
+PUBMED_ID = re.compile(r"pubmed:([1-9][0-9]{0,8})")
+PUBMED_TYPES = {"PubMed · 期刊论文": "article", "PubMed · 预印本": "preprint", "PubMed · 图书": "book"}
 REQUIRED_METADATA = {"short_name", "title", "year", "venue"}
 OPTIONAL_METADATA = ("doi", "openreview_forum", "openalex_id", "is_classic")
 PAPER_SELECT = """
     SELECT p.id, p.short_name, p.title, p.year, p.venue, p.arxiv_id, p.doi,
            p.openreview_forum, p.openalex_id, p.status, p.is_classic,
            CASE WHEN o.matches_catalog=1 THEN o.cited_by_count END AS cited_by_count,
-           o.matches_catalog AS openalex_matches_catalog
+           o.matches_catalog AS openalex_matches_catalog, t.trashed_at
     FROM papers p LEFT JOIN paper_openalex o ON p.id=o.paper_id
         AND o.openalex_id IN (p.openalex_id, 'https://openalex.org/' || p.openalex_id)
+    LEFT JOIN paper_trash t ON t.paper_id=p.id
 """
 
 
@@ -146,6 +149,14 @@ def init_catalog(db_path=DB):
                 changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        # Membership is independent of the paper itself. Saved citations, crops
+        # and the separate reading cache must still resolve while in the trash.
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS paper_trash (
+                paper_id TEXT PRIMARY KEY REFERENCES papers(id) ON DELETE CASCADE,
+                trashed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            )
+        """)
         # Attribution is saved only when a reader adds a paper from a public source.
         connection.execute("""
             CREATE TABLE IF NOT EXISTS paper_discovery (
@@ -181,6 +192,7 @@ def _paper_dict(row):
         paper["year"] = None
     paper["is_classic"] = bool(paper["is_classic"])
     paper["is_builtin"] = False
+    paper["is_trashed"] = paper["trashed_at"] is not None
     if paper["openalex_matches_catalog"] is not None:
         paper["openalex_matches_catalog"] = bool(paper["openalex_matches_catalog"])
     return paper
@@ -193,10 +205,30 @@ def _get_paper(connection, paper_id):
     return _paper_dict(row)
 
 
+def pubmed_url(paper_id):
+    match = PUBMED_ID.fullmatch(paper_id)
+    return f"https://pubmed.ncbi.nlm.nih.gov/{match[1]}/" if match else None
+
+
 def get_paper(db_path, paper_id):
     with closing(_connect(db_path)) as connection, connection:
         connection.execute("BEGIN")
         paper = _get_paper(connection, paper_id)
+        url = pubmed_url(paper_id)
+        saved = connection.execute("""
+            SELECT source_url,abstract,reason,authors FROM paper_discovery WHERE paper_id=?
+        """, (paper_id,)).fetchone()
+        if saved and (not url or saved["source_url"] == url):
+            try:
+                authors = json.loads(saved["authors"] or "[]")
+            except (ValueError, TypeError):
+                authors = []
+            if not isinstance(authors, list) or not all(isinstance(name, str) for name in authors):
+                authors = []
+            if url:
+                paper.update(pubmed=dict(saved, authors=authors), source_url=url)
+            else:
+                paper["discovery"] = dict(saved, authors=authors)
         if paper["openalex_matches_catalog"] is None:
             return dict(paper, openalex=None)
 
@@ -224,18 +256,28 @@ def _validate_status(status):
         raise CatalogProblem(422, "invalid_status", "请选择有效的阅读状态。")
 
 
+def folded_title(value):
+    # Support shorthand such as timevlm for Time-VLM without relaxing identifier matching.
+    return re.sub(r"[\s‐‑–—-]+", "", value.casefold())
+
+
 def matches_query(paper, needle):
     if not needle:
         return True
     # Uploads keep their local IDs even after an exact arXiv match.
     aid = arxiv_id_for(paper) or ""
+    if paper["id"].startswith("pubmed:") and re.fullmatch(r"pmid\s*[:：]?\s*[0-9]+", needle):
+        return paper["id"] == "pubmed:" + re.sub("[^0-9]", "", needle)
+    compact = folded_title(needle)
+    if len(compact) >= 4 and any(compact in folded_title(paper.get(k) or "") for k in ("title", "short_name")):
+        return True
     return any(needle in (paper.get(key) or "").casefold() for key in
                ("id", "short_name", "title", "venue", "topic", "doi")) or (
         bool(aid) and needle in "arxiv:" + aid.casefold())
 
 
-def list_papers(db_path=DB, *, status=None, is_classic=None, query=None):
-    clauses, params = [], []
+def list_papers(db_path=DB, *, status=None, is_classic=None, query=None, trashed=False):
+    clauses, params = ["t.paper_id IS NOT NULL" if trashed else "t.paper_id IS NULL"], []
     if status is not None:
         _validate_status(status)
         clauses.append("p.status=?")
@@ -245,13 +287,28 @@ def list_papers(db_path=DB, *, status=None, is_classic=None, query=None):
             raise CatalogProblem(422, "invalid_classic", "经典论文标记应为布尔值。")
         clauses.append("p.is_classic=?")
         params.append(is_classic)
-    filters = " WHERE " + " AND ".join(clauses) if clauses else ""
+    filters = " WHERE " + " AND ".join(clauses)
+    order = "t.trashed_at DESC, t.rowid DESC" if trashed else "p.year DESC, p.short_name COLLATE NOCASE, p.id"
     with closing(_connect(db_path)) as connection:
-        rows = connection.execute(
-            PAPER_SELECT + filters + " ORDER BY p.year DESC, p.short_name COLLATE NOCASE, p.id", params
-        )
+        rows = connection.execute(PAPER_SELECT + filters + " ORDER BY " + order, params)
         needle = (query or "").strip().casefold()
         return [paper for row in rows if matches_query(paper := _paper_dict(row), needle)]
+
+
+def restore_membership(connection, paper_id):
+    connection.execute("DELETE FROM paper_trash WHERE paper_id=?", (paper_id,))
+
+
+def set_trashed(db_path, paper_id, trashed):
+    """Move a paper in or out of the trash without changing its reading status."""
+    with closing(_connect(db_path)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        _get_paper(connection, paper_id)
+        if trashed:
+            connection.execute("INSERT INTO paper_trash (paper_id) VALUES (?) ON CONFLICT DO NOTHING", (paper_id,))
+        else:
+            restore_membership(connection, paper_id)
+    return {"id": paper_id, "is_trashed": trashed}
 
 
 def set_paper_status(db_path, paper_id, status):
@@ -399,6 +456,7 @@ def upsert_paper(db_path, payload):
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(PAPER_SELECT + " WHERE p.id=?", (paper_id,)).fetchone()
         if row is not None:
+            restore_membership(connection, paper_id)
             return 200, _write_metadata(connection, paper_id, metadata, _paper_dict(row))
 
         missing = REQUIRED_METADATA - metadata.keys()
@@ -432,7 +490,7 @@ def _dependent_records(connection, paper_id):
     tables = connection.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
     for table, in tables:
         # The public feed owns its paper IDs independently of personal library membership.
-        if table in ("papers", "paper_openalex", "paper_discovery", "frontier_records",
+        if table in ("papers", "paper_openalex", "paper_discovery", "paper_trash", "frontier_records",
                      "paper_status_changes", "paper_fulltext") or table.startswith("sqlite_"):
             continue
         name = _quote_identifier(table)

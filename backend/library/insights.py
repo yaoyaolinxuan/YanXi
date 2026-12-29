@@ -18,12 +18,11 @@ def initialize(db):
         )""")
 
 
-def _corpus(db):
+def _personal_catalog(db):
     with closing(init_catalog._connect(db)) as conn:
         conn.execute("BEGIN")
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        rows = discovery.catalog_rows(db, conn, tables)
-    return [row for row in rows.values() if row["status"] != "to_read"]
+        return discovery.catalog_rows(db, conn, tables, include_fulltext=True)
 
 
 # Compare article and personal reading in a single TF-IDF space. Omit generic
@@ -105,9 +104,11 @@ def _ideas(db):
 
 def annotate(db, items):
     personal = discovery.personal_ids(db, items)
-    papers = _corpus(db)
+    catalog = _personal_catalog(db)
+    papers = [p for p in catalog.values() if p["status"] != "to_read"]
     saved = {p["id"] for p in _ideas(db)}
     return [dict(item, personal_id=personal.get(item["id"]), matches=matches, saved=item["id"] in saved,
+                 has_fulltext=catalog.get(personal.get(item["id"]), {}).get("has_fulltext", False),
                  question=_question(item, matches), read_count=len(papers))
             for item,matches in zip(items,_rank(items, papers, personal))]
 
@@ -145,10 +146,11 @@ def route(db, method, rest, data, *, models=None):
         if method=="GET":
             items = _ideas(db)
             personal = discovery.personal_ids(db,items)
-            ids = {row["id"] for row in init_catalog.list_papers(db)}
+            catalog = _personal_catalog(db)
             for item in items:
                 item["personal_id"] = personal.get(item["id"])
-                item["matches"] = [m for m in item["matches"] if m["id"] in ids]
+                item["has_fulltext"] = catalog.get(item["personal_id"], {}).get("has_fulltext", False)
+                item["matches"] = [m for m in item["matches"] if m["id"] in catalog]
             return 200, {"items":items}
         if method=="POST":
             article = resolve(db,data.get("id"),"frontier")

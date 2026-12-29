@@ -77,27 +77,36 @@ def _catalog_entry(db, pid):
         work = {"matches_catalog": paper["openalex_matches_catalog"], "authors": record.get("authors")}
         source = "recommendation"
     authors = work.get("authors") if work.get("matches_catalog") is True else []
+    provider = pid.partition(":")[0]
+    stored = paper.get("discovery") or {}
+    if provider in publication.REFERENCE_NAMES and stored:
+        authors = stored.get("authors") or []
+        paper["source_url"] = stored.get("source_url")
     title, venue = paper.get("title"), paper.get("venue") or ""
     if venue == "本地上传":
         venue = ""
         if title == paper.get("short_name"):
             title = ""
     entry = dict(title=title or "", authors=authors or [], year=paper.get("year") or None,
-                 venue=venue, doi=paper.get("doi") or "",
-                 arxiv_id=paper.get("arxiv_id") or init_catalog.arxiv_id_for(paper) or "")
+                 venue=venue, doi=paper.get("doi") or "", arxiv_id=paper.get("arxiv_id") or init_catalog.arxiv_id_for(paper) or "")
     sources = {key: source for key in FIELDS if entry.get(key)}
     if authors:
-        sources["authors"] = "openalex"
+        sources["authors"] = provider if provider in publication.REFERENCE_NAMES else "openalex"
     return entry, sources, work.get("matches_catalog"), paper
 
 
 def _discovered_authors(conn, pid, arxiv_id):
     """Accept only author lists attached to a verified source for this exact identifier."""
     row = conn.execute("SELECT source_url, authors FROM paper_discovery WHERE paper_id=?", (pid,)).fetchone()
-    if not row or not init_catalog.ARXIV_ID.fullmatch(arxiv_id):
+    if not row:
         return None
-    origin = {"https://arxiv.org/abs/" + arxiv_id: "arxiv",
-              "https://api.datacite.org/dois/10.48550/arxiv." + arxiv_id: "datacite"}.get(row["source_url"])
+    if row["source_url"] and row["source_url"] == init_catalog.pubmed_url(pid):
+        origin = "pubmed"
+    elif init_catalog.ARXIV_ID.fullmatch(arxiv_id):
+        origin = {"https://arxiv.org/abs/" + arxiv_id: "arxiv",
+                  "https://api.datacite.org/dois/10.48550/arxiv." + arxiv_id: "datacite"}.get(row["source_url"])
+    else:
+        return None
     if not origin:
         return None
     try:
@@ -148,7 +157,8 @@ def route(db, method, rest, data):
             conn.execute("UPDATE bibliography SET corrections=?, revision=? WHERE source_id=?",
                          (json.dumps(corrections, ensure_ascii=False), revision, pid))
         if (not entry["authors"] and "authors" not in corrections and matches is not False
-                and entry["arxiv_id"] and corrections.get("arxiv_id", entry["arxiv_id"]) == entry["arxiv_id"]):
+                and (entry["arxiv_id"] or paper.get("pubmed"))
+                and corrections.get("arxiv_id", entry["arxiv_id"]) == entry["arxiv_id"]):
             saved = _discovered_authors(conn, pid, entry["arxiv_id"])
             if saved:
                 entry["authors"], sources["authors"] = saved

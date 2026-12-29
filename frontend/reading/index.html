@@ -1,19 +1,22 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="sepia" data-size="m" data-lines="on">
+<html lang="zh-CN" data-theme="sepia" data-size="17" data-lines="on">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>阅读工作台 · 研析</title>
   <script src="/appearance.js"></script>
   <script src="/api/profile.js"></script>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23433422'/%3E%3Cpath d='M5 7Q11 6 15 9V25Q11 22 5 23ZM27 7Q21 6 17 9V25Q21 22 27 23Z' fill='%23f4ecd8'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./theme.css">
-  <link rel="stylesheet" href="./reading.css">
-  <link rel="stylesheet" href="./minimap.css?v=minimap-1">
+  <link rel="stylesheet" href="./reading.css?v=reader7">
+  <link rel="stylesheet" href="./minimap.css?v=reader2">
   <link rel="stylesheet" href="./research.css">
-  <script src="./minimap.js?v=minimap-1" defer></script>
+  <script src="./minimap.js?v=reader2" defer></script>
+  <script src="./position.js" defer></script>
+  <script src="./layout.js" defer></script>
   <script src="./review-original.js" defer></script>
   <script src="./review.js" defer></script>
-  <script src="./reading.js" defer></script>
+  <script src="./reading.js?v=reader7" defer></script>
 </head>
 <body>
   <header class="masthead">
@@ -34,8 +37,10 @@
         <nav class="library-views" aria-label="筛选论文">
           <a id="view-papers" href="./">已导入正文 <span></span></a>
           <a id="view-reviews" href="?reviews=1">有审稿 <span></span></a>
+          <a id="view-trash" href="/#papers?scope=trash" target="_top" hidden>回收站</a>
         </nav>
       </div>
+      <p id="library-hint" hidden>这里只显示已有本机全文的论文。仅保存的题录可在<a href="/#papers?availability=record" target="_top">论文库</a>查看。</p>
       <p id="library-summary" role="status" hidden></p>
       <div id="paper-list"></div>
     </section>
@@ -45,24 +50,52 @@
           <p class="venue" id="venue"></p>
           <h1 id="title"></h1>
           <div class="actions">
-            <div id="statuses" role="group" aria-label="阅读状态"></div>
-            <button id="prepare-reading" class="primary" type="button" hidden>生成精读</button>
-            <a id="get-fulltext" target="_top" hidden>获取或上传全文</a>
+            <div class="personal-mark">
+              <span id="mark-label">个人阅读标记</span>
+              <div id="statuses" role="group" aria-labelledby="mark-label"></div>
+            </div>
+            <span id="ai-progress" class="ai-progress" role="status" aria-label="AI 处理进度" hidden></span>
+            <span id="saved-fulltext" hidden>
+              全文已保存到本机
+              <a id="read-original" class="paper-original-link" target="_top">阅读原文</a>
+            </span>
+            <button id="delete-paper" class="paper-delete" type="button" hidden>删除</button>
           </div>
+          <p id="paper-trashed" role="status" hidden>这篇论文已移入回收站，可前往<a href="/#papers?scope=trash" target="_top">论文库的回收站</a>恢复。</p>
         </header>
         <div id="job-progress" hidden>
           <label for="progress-bar" id="progress-label" role="status"></label>
           <progress id="progress-bar"></progress>
         </div>
+        <details id="job-errors" hidden>
+          <summary></summary>
+          <ul></ul>
+        </details>
+        <div id="reading-progress" hidden>
+          <span id="reading-location"></span>
+          <progress id="reading-meter" aria-label="阅读位置"></progress>
+          <button id="reading-start" type="button">回到开头</button>
+          <button id="layout-reset" type="button" hidden>重置分栏</button>
+        </div>
         <div class="reading-layout">
-          <nav class="toc panel" aria-label="论文目录">
+          <nav id="paper-toc" class="toc panel" aria-label="论文目录">
             <h2>目录</h2>
             <button id="toc-toggle" type="button" aria-expanded="false" aria-controls="toc-list">目录 · <span id="toc-current"></span></button>
             <ul id="toc-list"></ul>
+            <div id="toc-resize" role="separator" tabindex="0" aria-orientation="vertical"
+              aria-label="调整目录宽度" aria-controls="paper-toc" class="reader-split"></div>
           </nav>
           <div class="manuscript" tabindex="-1">
             <section class="panel summary" hidden>
               <h2>整体摘要</h2>
+              <div id="prepare-actions" role="group" aria-label="选择处理方式" hidden>
+                <button id="prepare-summary" data-prepare="summary" type="button" hidden
+                  title="直接根据原文生成摘要，不翻译、不整理审稿">仅摘要</button>
+                <button id="prepare-translate" data-prepare="translate" type="button" hidden
+                  title="翻译正文并保留已有摘要，结论后可按节补译">仅翻译</button>
+                <button id="prepare-reading" data-prepare="full" class="primary" type="button" hidden
+                  title="复用已有结果，补齐正文翻译、摘要并匹配审稿意见">精读</button>
+              </div>
               <div id="summary"></div>
             </section>
             <section class="panel review" aria-labelledby="review-title" hidden>
@@ -101,6 +134,8 @@
         </div>
       </div>
       <button class="primary" id="qa-open" type="button" aria-controls="qa" aria-expanded="false">论文问答</button>
+      <div id="qa-resize" role="separator" tabindex="0" aria-orientation="vertical"
+        aria-label="调整问答宽度" aria-controls="qa" class="reader-split"></div>
       <aside id="qa" aria-labelledby="qa-title" inert>
         <header class="qa-head">
           <h2 id="qa-title">论文问答</h2>
@@ -115,6 +150,16 @@
       </aside>
     </div>
   </main>
+  <dialog id="delete-paper-dialog" aria-labelledby="delete-paper-heading" aria-describedby="delete-paper-name delete-paper-help">
+    <h2 id="delete-paper-heading">将这篇论文移入回收站？</h2>
+    <p id="delete-paper-name"></p>
+    <p id="delete-paper-help">论文将从阅读工作台和论文库中移除，已收藏的素材和引用会保留。可在「论文库 → 回收站」恢复。</p>
+    <p id="delete-paper-error" role="alert" hidden></p>
+    <footer>
+      <button id="delete-paper-cancel" type="button" autofocus>取消</button>
+      <button id="delete-paper-confirm" class="primary" type="button">移入回收站</button>
+    </footer>
+  </dialog>
   <dialog id="original-dialog" aria-labelledby="original-title">
     <header>
       <h2 id="original-title">OpenReview 原文</h2>
@@ -136,7 +181,11 @@
       </header>
       <div class="pair">
         <div class="comparison">
-          <div class="original"><img loading="lazy"></div>
+          <div class="original">
+            <img loading="lazy">
+            <div class="reader-split image-resize" role="separator" tabindex="0" aria-orientation="vertical"
+              aria-label="调整原文截图与译文宽度" aria-controls="pages"></div>
+          </div>
           <div class="side"><div class="translation"><h3></h3><p></p></div></div>
         </div>
       </div>

@@ -13,7 +13,7 @@ from scripts.collect_experiments import (
 )
 
 from .materials import Problem
-from . import experiment_writing
+from . import experiment_comparison, experiment_writing
 
 
 def _connect(db):
@@ -110,7 +110,26 @@ def list_experiments(db):
     return sorted(records, key=lambda r: r["updated_at"] or "", reverse=True)
 
 
+def _compare(db, data):
+    """Resolve exact imported versions within a single read-only transaction."""
+    wanted = data.get("records") if isinstance(data, dict) else None
+    if not isinstance(wanted, list) or not 1 <= len(wanted) <= 64:
+        raise Problem(422, "invalid_selection", "请选取 1 至 64 条数据记录或历史版本。")
+    keys = {}
+    for spec in wanted:
+        if not isinstance(spec, dict) or not isinstance(spec.get("id"), str):
+            raise Problem(422, "invalid_selection", "请指定数据记录和版本。")
+        keys[spec["id"], _version(spec.get("version"))] = None
+    with closing(_connect(db)) as con:
+        con.execute("PRAGMA query_only=ON")
+        con.execute("BEGIN")
+        cards = [_local(con, key, version) for key, version in keys]
+    return experiment_comparison.analyze(cards, data.get("metric", ""), data.get("axis", ""))
+
+
 def route(db, method, rest, params, data, *, models=None):
+    if rest == ["compare"] and method == "POST":
+        return 200, _compare(db, data)
     if rest == ["writing"] and method == "GET":
         return 200, experiment_writing.status(models=models)
     if rest == ["writing"] and method == "POST":

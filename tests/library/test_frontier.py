@@ -129,20 +129,20 @@ class FrontierTests(unittest.TestCase):
         db = workspace / "data" / "research.sqlite3"
         db.parent.mkdir()
         with self.assertRaises(FileNotFoundError):
-            refresh_frontier.refresh(workspace, 8770)
+            refresh_frontier.refresh(workspace, 8780)
         frontier._save(db, dict(frontier.get_feed(db), fetched_at=(self.today - timedelta(days=8)).isoformat()))
         with (patch.object(refresh_frontier, "request", side_effect=ConnectionRefusedError),
               patch.object(frontier, "_fetch", return_value=[self.row]),
               patch.object(frontier, "_model_briefs") as model):
-            result = refresh_frontier.refresh(workspace, 8770)
+            result = refresh_frontier.refresh(workspace, 8780)
             self.assertEqual(result["status"], "updated")
             self.assertEqual(result["total"], 1)
             self.assertEqual(frontier.get_feed(db)["fetched_at"], result["fetched_at"])
             model.assert_not_called()
         with patch.object(refresh_frontier, "request", return_value={"items": [], "fetched_at": None}) as request:
             with self.assertRaises(RuntimeError):
-                refresh_frontier.refresh(workspace, 8770)
-            request.assert_called_once_with(8770, "")
+                refresh_frontier.refresh(workspace, 8780)
+            request.assert_called_once_with(8780, "")
 
     def test_updated_abstract_invalidates_cached_brief_and_does_not_invent_translation(self):
         prior = self.row

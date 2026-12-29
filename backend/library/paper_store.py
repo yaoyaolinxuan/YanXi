@@ -101,16 +101,31 @@ def initialize(db):
                 _start_worker(db, kind)
 
 
+def published_document(db, paper_id, document_id):
+    """Check a catalog snapshot's attachment against the local PDF and page manifest."""
+    if document_id and SHA256.fullmatch(document_id) and _ready(db, document_id):
+        return document_id
+    return None
+
+
+def available_documents(db, paper_id=None):
+    """Return each published paper's current PDF token."""
+    with closing(_connect(db)) as connection:
+        query = "SELECT paper_id, document_id FROM paper_fulltext"
+        if paper_id is None:
+            records = dict(connection.execute(query))
+        else:
+            records = dict(connection.execute(query + " WHERE paper_id=?", (paper_id,)))
+    return {pid: token for pid, doc in records.items() if (token := published_document(db, pid, doc))}
+
+
 def available_paper_ids(db):
     """Return catalog IDs backed by published originals and page manifests."""
-    with closing(_connect(db)) as connection:
-        records = connection.execute("SELECT paper_id, document_id FROM paper_fulltext").fetchall()
-    return {record["paper_id"] for record in records if _ready(db, record["document_id"])}
+    return set(available_documents(db))
 
 
 def has_fulltext(db, paper_id):
-    row = _row_for_paper(db, paper_id)
-    return row is not None and _ready(db, row["id"])
+    return paper_id in available_documents(db, paper_id)
 
 
 def document_file(db, document_id, page=None):
@@ -183,15 +198,26 @@ def _official_sources(paper):
     return sources
 
 
-def _active_task(db, kind, paper_id, document_id=None):
+def active_fetches(db):
+    """Expose just enough of each pending PDF fetch to resume its progress display."""
+    with closing(_connect(db)) as connection:
+        rows = connection.execute("""
+            SELECT id, status, progress, message, payload FROM job_tasks
+            WHERE kind=? AND status IN ('queued', 'running')
+        """, (FETCH,)).fetchall()
+    return {json.loads(row["payload"])["paper_id"]:
+            {key: row[key] for key in ("id", "status", "progress", "message")} for row in rows}
+
+
+def _active_task(db, kind, paper_id, document_id=None, *, zotero=False):
     with closing(_connect(db)) as connection:
         candidates = connection.execute("""
             SELECT id, payload FROM job_tasks WHERE kind=? AND status IN ('queued','running') ORDER BY rowid
         """, (kind,)).fetchall()
     for candidate in candidates:
         payload = json.loads(candidate["payload"])
-        if payload.get("batch"):
-            continue  # A single upload may replace an attachment. A batch never may.
+        if payload.get("batch") or bool(payload.get("zotero")) != zotero:
+            continue  # Do not coalesce imports with different replacement policies.
         if payload["paper_id"] == paper_id and payload.get("document_id") == document_id:
             task = jobs.get_task(db, candidate["id"])
             if task and task["status"] not in jobs.TERMINAL:
@@ -199,9 +225,15 @@ def _active_task(db, kind, paper_id, document_id=None):
     return None
 
 
+def _require_active_for_fetch(trashed):
+    if trashed:
+        raise catalog.CatalogProblem(409, "in_trash", "这篇论文已在回收站中，请先恢复再下载全文。")
+
+
 def enqueue_fetch(db, paper_id):
     db = Path(db).resolve()
     paper = catalog.get_paper(db, paper_id)
+    _require_active_for_fetch(paper["is_trashed"])
     if not has_fulltext(db, paper_id) and not _official_sources(paper):
         raise catalog.CatalogProblem(422, "pdf_source_unknown", "该论文没有已登记的 arXiv 或 OpenReview 来源，请上传 PDF。")
     with _queue_lock:
@@ -210,7 +242,7 @@ def enqueue_fetch(db, paper_id):
         return task
 
 
-def enqueue_import(db, data, *, filename, paper_id=None, batch=False):
+def enqueue_import(db, data, *, filename, paper_id=None, batch=False, zotero=False):
     db = Path(db).resolve()
     if batch and paper_id is not None:
         raise catalog.CatalogProblem(400, "batch_target", "批量导入不能指定要替换的论文。")
@@ -220,13 +252,21 @@ def enqueue_import(db, data, *, filename, paper_id=None, batch=False):
         raise catalog.CatalogProblem(415, "invalid_pdf", "请选择有效的 PDF 文件。")
     document_id = hashlib.sha256(data).hexdigest()
     if paper_id is not None:
-        catalog.get_paper(db, paper_id)
+        paper = catalog.get_paper(db, paper_id)
+        if zotero:
+            _require_active_for_fetch(paper["is_trashed"])
+            if _row_for_paper(db, paper_id):
+                raise catalog.CatalogProblem(409, "has_fulltext", "论文已关联全文，已保留原件。")
+    elif zotero:
+        raise catalog.CatalogProblem(422, "missing_target", "请先保存 Zotero 题录。")
     payload = {"paper_id": paper_id, "document_id": document_id, "filename": clean_filename(filename)}
+    if zotero:
+        payload["zotero"] = True
     if batch:
         payload["batch"] = True
     with _queue_lock:
         # Each file gets its own outcome, even when two batches upload identical bytes.
-        task = None if batch else _active_task(db, IMPORT, paper_id, document_id)
+        task = None if batch else _active_task(db, IMPORT, paper_id, document_id, zotero=zotero)
         if task is None:
             incoming = None
             try:
@@ -298,6 +338,7 @@ def _fetch(db, payload, report):
         report(95, "已找到本地原件。")
         return current
     paper = catalog.get_paper(db, paper_id)
+    _require_active_for_fetch(paper["is_trashed"])
     errors = []
     for kind, url, fallback_filename in _official_sources(paper):
         label = "arXiv" if kind == "arxiv" else "OpenReview"
@@ -325,9 +366,14 @@ def _import(db, payload, report):
     document_id = payload["document_id"]
     incoming = _storage(db) / ".incoming" / payload["incoming"] if "incoming" in payload else None
     try:
+        kind = "zotero" if payload.get("zotero") else "upload"
+        if kind == "zotero":
+            _require_active_for_fetch(catalog.get_paper(db, paper_id)["is_trashed"])
         current = _current(db, paper_id, document_id) if paper_id is not None else None
         if current is not None:
             report(95, "已找到相同的本地原件。")
+            if kind == "upload":
+                catalog.set_trashed(db, paper_id, False)
             return current
         data = None
         if not _ready(db, document_id):
@@ -336,7 +382,7 @@ def _import(db, payload, report):
             data = incoming.read_bytes()
             if hashlib.sha256(data).hexdigest() != document_id:
                 raise catalog.CatalogProblem(422, "upload_changed", "上传的原件已变更，请重新上传。")
-        return _attach(db, paper_id, document_id, data, _source("upload", payload["filename"]), report,
+        return _attach(db, paper_id, document_id, data, _source(kind, payload["filename"]), report,
                        batch=payload.get("batch", False))
     finally:
         if incoming is not None:
@@ -392,9 +438,16 @@ def _attach(db, paper_id, document_id, data, source, report, *, batch=False):
             return _link_document(db, paper_id, document_id, source, report, manifest,
                                   cached=staging is None, batch=True, staging=staging)
     else:
-        expected_id = catalog.arxiv_id_for(catalog.get_paper(db, paper_id)) if paper_id is not None else None
+        paper = catalog.get_paper(db, paper_id) if paper_id is not None else None
+        if source["kind"] != "upload":
+            _require_active_for_fetch(paper["is_trashed"])
+        expected_id = catalog.arxiv_id_for(paper) if paper else None
         manifest, cached = _render_and_publish(db, document_id, data, report, expected_arxiv_id=expected_id)
     return _link_document(db, paper_id, document_id, source, report, manifest, cached=cached, batch=batch)
+
+
+def _is_trashed(connection, paper_id):
+    return connection.execute("SELECT 1 FROM paper_trash WHERE paper_id=?", (paper_id,)).fetchone() is not None
 
 
 def _link_document(db, paper_id, document_id, source, report, manifest, *, cached, batch, staging=None):
@@ -403,20 +456,30 @@ def _link_document(db, paper_id, document_id, source, report, manifest, *, cache
     with closing(_connect(db)) as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
         if source["kind"] != "upload":
+            # The paper may have been deleted while the download was in flight.
+            _require_active_for_fetch(_is_trashed(connection, paper_id))
             existing = _document_for_paper(connection, paper_id)
+            if source["kind"] == "zotero" and existing and existing["id"] != document_id:
+                raise catalog.CatalogProblem(409, "has_fulltext", "论文已关联其他全文，已保留原件。")
             if existing and _ready(db, existing["id"]):
                 return _result(paper_id, existing["id"], existing["page_count"], cached=True)
         if paper_id is None:
+            # A manual attachment can share a PDF with another paper. Batch
+            # deduplication must not restore an alias while a live copy exists.
             existing = connection.execute("""
                 SELECT p.id FROM paper_fulltext f JOIN papers p ON p.id=f.paper_id
-                WHERE f.document_id=? ORDER BY p.id LIKE 'local:%', p.id LIMIT 1
-            """, (document_id,)).fetchone()
+                LEFT JOIN paper_trash t ON t.paper_id=p.id
+                WHERE f.document_id=?
+                ORDER BY (? AND t.paper_id IS NOT NULL), p.id LIKE 'local:%', p.id LIMIT 1
+            """, (document_id, batch)).fetchone()
             if existing is not None:
+                pid = existing["id"]
+                result = _result(pid, document_id, manifest["page_count"], cached=True)
+                if batch:
+                    result["import_status"] = "restored" if _is_trashed(connection, pid) else "duplicate"
                 if staging is not None:
                     _publish(db, document_id, staging)
-                result = _result(existing["id"], document_id, manifest["page_count"], cached=True)
-                if batch:
-                    result["import_status"] = "duplicate"
+                catalog.restore_membership(connection, pid)
                 return result
             if batch:
                 # A CSV entry may only have an arXiv DOI. Check every alias for
@@ -458,7 +521,9 @@ def _link_document(db, paper_id, document_id, source, report, manifest, *, cache
             INSERT INTO paper_fulltext(paper_id,document_id,source) VALUES (?,?,?)
             ON CONFLICT(paper_id) DO UPDATE SET document_id=excluded.document_id, source=excluded.source
         """, (paper_id, document_id, json.dumps(source, ensure_ascii=False)))
-    result = _result(paper_id, document_id, manifest["page_count"], cached=cached)
-    if batch:
-        result["import_status"] = "imported"
+        result = _result(paper_id, document_id, manifest["page_count"], cached=cached)
+        if batch:
+            result["import_status"] = "restored" if _is_trashed(connection, paper_id) else "imported"
+        if source["kind"] == "upload":
+            catalog.restore_membership(connection, paper_id)
     return result

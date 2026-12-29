@@ -70,8 +70,8 @@ main:has(> #frontier:not([hidden])) { max-width:1198px; padding-block:22px 64px;
 }
 .fr-lead h2 button:hover,.fr-main h3 button:hover { color:var(--accent); }
 .fr-title { font:italic 14px/1.45 var(--serif-en); color:var(--muted); overflow-wrap:anywhere; }
-.fr-lede { margin-top:12px; font:calc(var(--body) - 2px)/1.72 var(--serif); }
-.fr-impact { margin-top:6px; font:calc(var(--body) - 4px)/1.65 var(--serif); color:var(--muted); }
+.fr-lede { margin-top:12px; font:max(14px, var(--body) - 2px)/1.72 var(--serif); }
+.fr-impact { margin-top:6px; font:max(13px, var(--body) - 4px)/1.65 var(--serif); color:var(--muted); }
 .fr-match { margin-top:5px; font:14px/1.6 var(--serif); color:var(--accent); }
 
 .fr-buttons,.fr-tail { font:14px/1.5 var(--serif-zh); }

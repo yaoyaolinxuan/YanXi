@@ -162,6 +162,12 @@ def _page_glossaries(by_page, glossary, selected):
     return result
 
 
+def read_page_cache(cache):
+    if not cache.is_file():
+        return {}
+    return {b["id"]: b for b in json.loads(cache.read_text(encoding="utf-8"))["blocks"]}
+
+
 def translate_paper(paper_dir, pages=None, workers=4, force=False) -> list[dict]:
     """翻译指定页并返回合并后的完整 Block 列表。"""
     paper_dir = Path(paper_dir)
@@ -182,11 +188,15 @@ def translate_paper(paper_dir, pages=None, workers=4, force=False) -> list[dict]
 
     def process_page(page):
         cache = cache_dir / f"p{page}.json"
-        if force or not cache.is_file():
+        cached = {} if force else read_page_cache(cache)
+        pending = [b for b in by_page[page] if b["id"] not in cached or
+                   (b["en"].strip() and not cached[b["id"]]["zh"].strip())]
+        if pending:
             previous = by_page.get(page - 1)
             context = previous[-1]["en"] if previous else ""
-            result = translate_page(page, by_page[page], glossaries[page], context, title)
-            write_json(cache, result)
+            result = translate_page(page, pending, glossaries[page], context, title)
+            cached.update({b["id"]: b for b in result["blocks"]})
+            write_json(cache, {"blocks": [cached[b["id"]] for b in by_page[page]]})
         return page, cache
 
     with ThreadPoolExecutor(max_workers=workers) as pool:

@@ -31,32 +31,45 @@ function showReviewTask(message, action = "", busy = false) {
 }
 
 function showReviewProgress(message) {
-  showReviewTask(message || "正在整理审稿意见…", "", true);
+  showReviewTask(message || "正在整理审稿意见…", "整理中…", true);
 }
 
-function updateReviewTask(data, processing) {
+function updateReviewTask(data, job) {
   const info = data.review_status;
   const hasReview = data.review?.reviews?.length;
-  if (!info) {
+  const lastResult = job.finished && job.mode === "review" && job.progress?.message;
+  if (data.paper.is_trashed) {
     showReviewTask("");
-  } else if (info.state === "running") {
-    showReviewProgress(info.message);
-  } else if (processing) {
-    if (!hasReview && $("#review-task").hidden) showReviewProgress("正在处理论文，稍后将自动整理审稿意见。");
-  } else if (["partial", "error", "unavailable"].includes(info.state)) {
-    showReviewTask(info.message || (info.state === "partial" ? "部分意见仅提供原文。" : "暂时无法整理审稿意见。"), "重试整理");
+  } else if (info?.state === "running" || (!job.finished && job.mode === "review")) {
+    showReviewProgress(job.progress?.message || info?.message);
+  } else if (!job.finished) {
+    showReviewTask("当前任务结束后可单独整理审稿意见。", "整理审稿", true);
+  } else if (["partial", "error", "unavailable"].includes(info?.state)) {
+    showReviewTask(lastResult || info.message || "中文整理尚未完成，原有内容已保留。", "重试整理");
   } else {
-    showReviewTask("", hasReview ? "" : "整理审稿");
+    showReviewTask(hasReview ? lastResult || "仅更新审稿意见和作者回复，不影响正文精读。" :
+      info?.state === "original" ? "已找到公开原帖，可单独整理为中文。" : "查找 OpenReview 公开评审并整理为中文。",
+      hasReview ? "重新整理" : "整理审稿");
   }
 }
 
 document.getElementById("review-retry").addEventListener("click", async () => {
+  if (requestingMode || requestingSection || !readingJob?.finished || !$("#paper-trashed").hidden) return;
+  requestingMode = "review";
+  updateTaskButtons();
+  updateSectionActions();
   showReviewProgress("正在查找公开审稿记录…");
   try {
-    await api(paperPath + "/review", null);
-    watchJob();
+    await api(paperPath + "/review", null, AbortSignal.timeout(30000));
+    detailTools?.readingChanges?.postMessage({paper:paperId, ai:true});
   } catch (error) {
-    showReviewTask(error.message, "重试整理");
+    toast(error.message);
+  } finally {
+    // 启动超时或被其他标签先启动时，重新核实任务锁。
+    await watchJob();
+    requestingMode = null;
+    updateTaskButtons();
+    updateSectionActions();
   }
 });
 
@@ -99,7 +112,15 @@ async function renderReviewPanel(data) {
   meta.replaceChildren();
   meta.hidden = !review?.meta;
   if (review?.meta) {
-    meta.append(element("h3", "领域主席综合意见"), element("p", review.meta));
+    const heading = element("h3", "领域主席综合意见");
+    const content = element("p", review.meta);
+    if (data.review_status?.state === "partial" && !/[\u3400-\u9fff]/.test(review.meta)) {
+      const original = element("details");
+      original.append(element("summary", "展开英文原文（中文待整理）"), content);
+      meta.append(heading, original);
+    } else {
+      meta.append(heading, content);
+    }
   }
   const list = $("#review-list");
   const target = $("#review-points");
@@ -140,8 +161,13 @@ async function renderReviewPanel(data) {
     return button;
   }
 
-  const total = reviews.reduce((n, r) => n + r.points.length, 0);
-  status.textContent = [reviews.length + " 位审稿人", total + " 条意见", warning]
+  // 整理失败时，旧记录会把整份初评和首封回帖装在 Q1 中，不能按一问一答计数。
+  const originals = new Set(reviews.filter(r => !r.points.length ||
+    (r.points.length === 1 && r.points[0].id === "Q1" && !/[\u3400-\u9fff]/.test(r.points[0].text)
+     && !archive?.sources?.[r.reviewer]?.issues?.Q1)));
+  const total = reviews.reduce((n, r) => n + (originals.has(r) ? 0 : r.points.length), 0);
+  status.textContent = [reviews.length + " 位审稿人", total && total + " 条意见",
+    originals.size && originals.size + " 份待整理", warning]
     .filter(Boolean).join(" · ");
   const selected = Math.max(0, reviews.findIndex((r) => r.reviewer === prior));
   reviews.forEach((reviewer, index) => {
@@ -167,6 +193,21 @@ async function renderReviewPanel(data) {
 
     const sources = archive?.sources?.[reviewer.reviewer];
     const tools = element("div", undefined, "review-tools");
+    if (originals.has(reviewer)) {
+      tools.append(element("span", "尚未逐条整理"));
+      if (sources?.review) {
+        tools.append(originalButton("审稿原文", sources.review));
+        const replies = archive.notes.filter(n => n.replyto === sources.review &&
+          ["Official_Comment", "Author_Rebuttal"].includes(n._kind) &&
+          /(^|\/)authors?$/i.test(n.signatures?.[0]));
+        replies.forEach((n, i) => tools.append(originalButton("作者回帖 " + (i + 1), n.id)));
+      }
+      group.append(tools);
+      const point = reviewer.points[0];
+      if (point?.text) group.append(element("p", point.text, "review-raw"));
+      if (!sources?.review && point?.response) group.append(element("p", point.response, "review-raw"));
+      return;
+    }
     const answered = reviewer.points.filter((point) => point.response?.trim()).length;
     tools.append(element("span", reviewer.points.length + " 条意见 · " + answered + " 条有回复"));
     if (sources?.review) tools.append(originalButton("审稿原文", sources.review));

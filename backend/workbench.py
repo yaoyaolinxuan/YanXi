@@ -25,7 +25,7 @@ from backend.shared.local_requests import protect_local_app
 from backend.shared.codex_models import WorkbenchModels
 
 
-def create_app(db_path=server.DB):
+def create_app(db_path=server.DB, *, public_port=8780):
     db_path = Path(db_path).resolve()
     get_profile()  # Validate before opening the database.
     server.initialize_workspace(db_path)
@@ -37,7 +37,8 @@ def create_app(db_path=server.DB):
         team.models = models
         try:
             # Keep B's existing file, upload and event handlers on a private loopback port.
-            with server.bind_server(0, db_path, models=models) as library:
+            with server.bind_server(0, db_path, models=models, reading_states=team.catalog_states,
+                                    public_port=public_port) as library:
                 worker = threading.Thread(target=library.serve_forever, args=(0.1,), daemon=True)
                 worker.start()
                 try:
@@ -125,7 +126,7 @@ def launch(port=None, open_browser=False):
                 webbrowser.open(url)
             return
         with server.workspace_lock(server.DB):
-            config = uvicorn.Config(create_app(server.DB), host="127.0.0.1", port=port,
+            config = uvicorn.Config(create_app(server.DB, public_port=port), host="127.0.0.1", port=port,
                                     proxy_headers=False, access_log=False)
             print(f"研析 {url}", flush=True)
             if open_browser:

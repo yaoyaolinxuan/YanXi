@@ -35,7 +35,7 @@ def test_seed_list_detail_and_order(client):
     assert rows[PAPER] == {
         "id": PAPER, "short_name": "Fieldwork",
         "title": "Fieldwork and Oral History",
-        "venue": "Workshop 2024", "status": "to_read", "block_count": 4,
+        "venue": "Workshop 2024", "year": 2024, "status": "to_read", "block_count": 4,
     }
     detail = client.get(DETAIL).json()
     assert detail["paper"] == {

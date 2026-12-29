@@ -63,6 +63,7 @@ function clipSource(card) {
   const paperId = card.paper_id || first?.paper_id || "";
   const arxiv = /^arxiv:((?:[0-9]{4}\.[0-9]{4,5}|[a-z][a-z0-9.-]*\/[0-9]{7})(?:v[1-9][0-9]*)?)$/i.exec(paperId);
   const openreview = /^openreview:([\w-]+)$/.exec(paperId);
+  const pubmed = /^pubmed:([1-9][0-9]{0,8})$/.exec(paperId);
   let url;
   try {
     const parsed = new URL(first?.source_url || card.source_url);
@@ -73,6 +74,7 @@ function clipSource(card) {
   } catch { /* Local reading links stay inside the application. */ }
   if (arxiv) url="https://arxiv.org/abs/"+arxiv[1];
   if (openreview) url="https://openreview.net/forum?id="+openreview[1];
+  if (pubmed) url="https://pubmed.ncbi.nlm.nih.gov/"+pubmed[1]+"/";
   return [card.paper_name || first?.paper_name || paperId || "论文待核对", page && "第 " + page + " 页",url].filter(Boolean).map(safeLabel).join(" · ");
 }
 

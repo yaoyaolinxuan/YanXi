@@ -22,11 +22,33 @@ from .materials import Problem, collect, initialize, material, preview, search
 from .flower import render_flower
 from .static_assets import FILES
 from . import arxiv_search, figure_library, overview, paper_pdf, paper_store, publication
+from . import pubmed_search, references
 
 
 CHART_START = {"title": "分组比较（示例）", "csv": "dataset,variant,score\nA,X,4\nA,Y,7\nB,X,6\nB,Y,3\nC,X,2\nC,Y,5",
                "direction": "higher", "color": "#6956bf"}
 CHART_EXAMPLE = render_flower(CHART_START).encode("utf-8")
+
+
+def _paper_availability(server, papers):
+    """Keep user-set reading status separate from saved files and generated results."""
+    if not papers:
+        return
+    db = server.db
+    fetches = paper_store.active_fetches(db)
+    documents = paper_store.available_documents(db, papers[0]["id"] if len(papers) == 1 else None)
+    stages, running, failed = {}, set(), set()
+    if server.reading_states and documents:
+        visible = {p["id"]: documents[p["id"]] for p in papers if p["id"] in documents}
+        stages, running, failed = server.reading_states(visible)
+    for paper in papers:
+        pid = paper["id"]
+        paper["has_fulltext"] = pid in documents
+        if pid not in documents and pid in fetches:
+            paper["fetch_task"] = fetches[pid]
+        paper["reading_stages"] = stages.get(pid, {"summary": False, "translate": False, "full": False})
+        paper["reading_running"] = pid in running
+        paper["reading_failed"] = pid in failed
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -220,16 +242,23 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(404, "not_found", "接口不存在。")
         resource, *rest = parts
         if resource == "overview" and not rest and method == "GET":
-            return 200, overview.snapshot(db)
+            return 200, overview.snapshot(db, reading_states=getattr(self.server, "reading_states", None))
         if resource == "graph" and not rest and method == "GET":
-            return 200, paper_graph.build_graph(db, include_public=params.get("scope")=="all")
+            scope = params.get("scope")
+            return 200, paper_graph.build_graph(db, include_public=scope == "all", reading_only=scope == "reading")
         if resource == "frontier":
             return insights.route(db, method, rest, data, models=self.server.models)
         if resource == "arxiv":
             return arxiv_search.route(db, method, rest, params, data)
+        if resource == "references":
+            return references.route(db, method, rest, data, port=self.server.public_port)
+        if resource == "pubmed":
+            return pubmed_search.route(db, method, rest, params, data)
         if resource == "recommendations" and not rest and method == "POST":
             row = insights.resolve(db, data.get("id"), data.get("origin","catalog"))
-            return 200, discovery.add_paper(db, row)
+            paper = discovery.add_paper(db, row)
+            paper["has_fulltext"] = paper_store.has_fulltext(db, paper["id"])
+            return 200, paper
         if resource == "bibliography":
             return bibliography.route(db, method, rest, data)
         if resource == "drafts":
@@ -239,25 +268,30 @@ class Handler(BaseHTTPRequestHandler):
         if resource == "papers":
             if method == "GET" and not rest:
                 classic = bool_param(params.get("is_classic"))
-                find = discovery.list_all if params.get("scope")=="all" else catalog.list_papers
-                papers = find(db, status=params.get("status"), is_classic=classic, query=params.get("q"))
+                scope = params.get("scope")
+                filters = dict(status=params.get("status"), is_classic=classic, query=params.get("q"))
+                papers = (discovery.list_all(db, **filters) if scope == "all"
+                          else catalog.list_papers(db, trashed=scope == "trash", **filters))
                 publication.enrich(db, papers)
                 papers = publication.filter_papers(papers, params)
-                available = paper_store.available_paper_ids(db)
-                for paper in papers:
-                    paper["has_fulltext"] = paper["id"] in available
+                _paper_availability(self.server, papers)
+                if scope == "reading":
+                    papers = [paper for paper in papers if paper["has_fulltext"]]
                 return 200, {"papers":papers}
             if method == "POST" and not rest:
                 return catalog.upsert_paper(db, data)
             if len(rest) == 1:
                 if method == "GET":
-                    paper = catalog.get_paper(db, rest[0])
-                    return 200, dict(paper, has_fulltext=paper_store.has_fulltext(db, rest[0]),
-                                     can_fetch=bool(catalog.arxiv_id_for(paper) or paper["openreview_forum"]))
+                    paper = catalog.get_paper(db,rest[0])
+                    _paper_availability(self.server, [paper])
+                    paper["can_fetch"] = bool(catalog.arxiv_id_for(paper) or paper["openreview_forum"])
+                    return 200, paper
                 if method == "PATCH":
                     return 200, catalog.update_paper(db,rest[0],data)
                 if method == "DELETE":
                     return 200, catalog.delete_paper(db,rest[0])
+            if len(rest) == 2 and rest[1] in ("trash", "restore") and method == "POST":
+                return 200, catalog.set_trashed(db, rest[0], rest[1] == "trash")
             if len(rest) == 2 and rest[1] == "status" and method == "PATCH":
                 return 200, catalog.set_paper_status(db,rest[0],data.get("status"))
             if len(rest) == 2 and rest[1] == "fulltext" and method == "GET":
@@ -365,10 +399,12 @@ def make_server(port=8765, db_path=DB, area_routes=None):
     return bind_server(port, db_path, area_routes)
 
 
-def bind_server(port, db_path, area_routes=None, *, models=None):
+def bind_server(port, db_path, area_routes=None, *, models=None, reading_states=None, public_port=None):
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.db = db_path
     server.models = models
+    server.reading_states = reading_states
+    server.public_port = public_port or server.server_port
     server.areas = {}
     for area in ("reading",):
         module = f"backend.{area}.routes"

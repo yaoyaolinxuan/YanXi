@@ -1,6 +1,7 @@
 import {attachMaterialCollector, button, el, pdfLink, request} from "./reader.js";
 import {enableFigureCrop, showFigureGallery} from "./figure-gallery.js";
 import {locateComponentExcerpt, mountReadingComponents} from "./reading-components.js";
+import {recordPaperActivity} from "/reading/research.js";
 
 
 function link(text, href, className) {
@@ -366,6 +367,7 @@ export async function mountFullReader(root, catalogPaper, {mountQuestions, api =
       const pages = new Map((manifest?.pages || []).map(page => [page.page, page]));
       await showFigureGallery(galleryView, {api, paperId, params, isCurrent,
         route: destination => readingRoute(paperId, destination), pages});
+      if (isCurrent() && manifest) recordPaperActivity(paperId, "查看图集");
       return;
     }
     if (!manifest) documentStatus.textContent = "正在载入论文全文…";
@@ -374,6 +376,7 @@ export async function mountFullReader(root, catalogPaper, {mountQuestions, api =
       if (viewVersion !== version) return;
       documentStatus.replaceChildren();
       const {title, page, requestedPage, copyable} = renderPage(params, isCurrent);
+      recordPaperActivity(paperId, "阅读原文");
       const tool = toolActions.get(params.get("tool"));
       if (tool) {
         tool.focus({preventScroll: true});
@@ -401,6 +404,7 @@ export async function mountFullReader(root, catalogPaper, {mountQuestions, api =
 
   return {
     paper,
+    get documentId() { return manifest?.document_id; },
     hasBlock: () => false,
     show,
     suspend() { ++viewVersion; methods.close(); },

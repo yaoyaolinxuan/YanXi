@@ -63,20 +63,27 @@ def check_graph(tab):
         tab.click(control)
         tab.when(f"q('{control}').getAttribute('aria-pressed') === 'true'")
     tab.when("q('#overview-graph .pg-keys [data-group=read] b')?.textContent === '1'")
+    tab.when("q('#overview-graph .pg-keys [data-group=unread] b')?.textContent === '1'")
     tab.click("#overview-graph .pg-open")
     tab.when("q('#overview-graph dialog[open] .pg-panel')?.innerText.includes('2 篇论文')")
     # The graph uses focusable SVG groups. Exercise its accessible node handler.
     node = "#overview-graph dialog[open] .pg-point[data-node=\"arxiv:1502.99995\"]"
     tab.when(f"q('{node}')")
     tab.eval(f"q('{node}').dispatchEvent(new KeyboardEvent('keydown', {{key:'Enter', bubbles:true}}))")
-    tab.when("q('#overview-graph .pg-panel').innerText.includes('Forecasting wind & power')")
+    tab.when("q('#overview-graph .pg-identity h3')?.innerText === 'Wind'")
+    tab.click("#overview-graph .pg-identity summary")
+    tab.when("q('#overview-graph .pg-identity[open]')?.innerText.includes('Forecasting wind & power')")
     tab.click("#overview-graph .pg-close")
     tab.when("!q('#overview-graph dialog[open]') && q('#overview-graph .pg-foot').innerText.includes('Wind')")
     tab.click("#overview .ov-stats [data-store=papers]")
     active(tab, "papers")
     tab.when("qa('#paper-graph .pg-widget > .pg-map .pg-point').length === 2")
     assert tab.eval("((ids) => ids.length === new Set(ids).size)(qa('.pg-svg [id]').map(n=>n.id))")
-    tab.when("qa('#paper-results .catalog-row').length === 2 && !q('#paper-results .graph-choice')")
+    tab.when("q('#paper-availability').value === 'mine' && qa('#paper-results .catalog-row').length === 2 && !q('#paper-results .graph-choice')")
+    tab.click("#paper-graph .pg-keys [data-group=unread]")
+    tab.when("qa('#paper-results .catalog-row').length === 1 && q('#paper-results .paper-status select')?.value === 'to_read'")
+    tab.click("#paper-group")
+    tab.when("qa('#paper-results .catalog-row').length === 2")
     navigate(tab, "overview")
     tab.when(f"qa('{mini} .pg-point').length === 2 && !q('dialog[open]')")
 
@@ -109,7 +116,7 @@ def check(tab, base, root, db):
     page(tab, base, "")
     active(tab, "overview")
     count(tab, "papers", 0)
-    assert tab.eval("q('header .brand').textContent.trim()") == "研析 ｜ 计算机"
+    assert tab.eval("q('header .brand').textContent.trim()") == "研析 ｜ 时间序列与因果发现"
     assert tab.eval("q('#profile [name=name]').value") == "时间序列与因果发现"
     assert tab.eval("!q('#deep-reader iframe')")
     assert tab.eval("document.documentElement.scrollWidth <= innerWidth")
@@ -145,6 +152,7 @@ def check(tab, base, root, db):
     init_catalog.set_paper_status(db, paper["id"], "deep_read")
     tab.click("#overview-refresh")
     count(tab, "deep_read", 1)
+    count(tab, "ai_full", 0)
     count(tab, "to_read", 1)
     tab.when("q('#ov-recent').innerText.includes('Forecasting wind & power')")
     tab.when("qa('#overview-graph .pg-widget > .pg-map .pg-point').length === 2")
@@ -153,7 +161,13 @@ def check(tab, base, root, db):
     check_graph(tab)
     tab.click("#overview .ov-stats [data-status=deep_read]")
     active(tab, "papers")
-    tab.when("q('#paper-status-filter').value === 'deep_read' && qa('#paper-results .catalog-row').length === 1")
+    tab.when("""q('#paper-status-filter').value === 'deep_read' && !q('#paper-ai-filter').value
+              && qa('#paper-results .catalog-row').length === 1 && q('#paper-results').innerText.includes('Wind')""")
+    navigate(tab, "overview")
+    tab.click("#overview .ov-stats [data-ai=full]")
+    active(tab, "papers")
+    tab.when("""q('#paper-availability').value === 'fulltext' && q('#paper-ai-filter').value === 'full'
+              && !q('#paper-status-filter').value && q('#paper-results .empty')""")
     navigate(tab, "overview")
     for feed, title in [("experiments", "预测误差对比"), ("drafts", "时序预测研究综述")]:
         tab.click(f"#overview [data-feed={feed}]")
@@ -172,7 +186,7 @@ def check(tab, base, root, db):
     active(tab, "overview")
     tab.click("#overview .ov-stats [data-store=papers]")
     active(tab, "papers")
-    tab.when("!q('#paper-query').value && qa('#paper-results .catalog-row').length === 2")
+    tab.when("!q('#paper-query').value && q('#paper-availability').value === 'mine' && qa('#paper-results .catalog-row').length === 2")
 
     for view in ("frontier", "components", "library", "experiments", "profile", "settings", "source"):
         navigate(tab, view)
@@ -198,12 +212,15 @@ def check(tab, base, root, db):
 
     # Compact viewports must keep both the title and long, unbroken venue names reachable.
     init_catalog.update_paper(db, paper["id"], {"venue": "Journal" + "x" * 119})
-    header_click(tab, "#appearance [data-font-size=l]")
+    header_click(tab, "#appearance #font-size")
+    field(tab, "#font-size", "21")
+    field(tab, "#font-size", "21", "change")
+    tab.when("document.documentElement.dataset.size === '21' && q('#font-value').value === '21 px'")
     tab.click("#overview-refresh")
     tab.when("q('#ov-recent').textContent.includes('Journalxxx')")
     for width in (390, 631, 820, 1024):
         tab.cmd("Emulation.setDeviceMetricsOverride", width=width, height=844, deviceScaleFactor=1, mobile=False)
-        assert tab.eval("q('header .brand').innerText.includes('计算机')")
+        assert tab.eval("q('header .brand').innerText.includes('时间序列与因果发现')")
         assert tab.eval("document.documentElement.scrollWidth <= innerWidth"), width
         assert tab.eval("q('#ov-recent .ov-list a span').offsetWidth > 0"), width
 

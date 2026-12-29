@@ -8,12 +8,13 @@ from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 from threading import Lock
+import unicodedata
 
 import pymupdf as fitz
 
 from backend.library.pdf_runtime import PDF_LOCK as _PDF_LOCK
-from .store import paper_folder
 from .llm import LLMError, call_json
+from .store import paper_folder
 from .pdf_blocks import crop, crop_stack, graphics, raw_blocks, render_page
 
 
@@ -31,6 +32,161 @@ SCHEMA = {
 TEMPLATE = Path(__file__).parent / "prompts" / "segment.md"
 # MuPDF 的调用串行，耗时的模型请求可以跨页并行。
 _MERGE_LOCK = Lock()
+
+
+_SECTION_NUMBER = re.compile(r"^(?:\d+(?:\.\d+)*|[IVXLCDM]+|[一二三四五六七八九十]+)(?:[.)、:]\s*|\s+)")
+_REFERENCES = re.compile(
+    r"references(?: and bibliography)?|bibliography|works cited|literature cited|参\s*考\s*文\s*献", re.I)
+_APPENDIX = re.compile(
+    r"(?:appendix|appendices)(?: [a-z0-9])?|附录(?: ?[a-z0-9一二三四五六七八九十])?|"
+    r"supplement(?:al|ary)?(?: (?:materials?|information|appendix))?|补充材料", re.I)
+_SUPPLEMENT = re.compile(r"supplement(?:al|ary) (?:experiments?|results?)|补充(?:实验|结果)", re.I)
+_LETTER_SECTION = re.compile(r"^[A-Z](?:\.\d+)*(?:[.:、)]\s*|\s+)(.+)$")
+_EXTRA_EXPERIMENTS = re.compile(r"(?:additional|more|further|extra) (?:experiments?|experimental results|results)", re.I)
+
+
+def _deferred_heading(block: dict, after_references: bool) -> str | None:
+    # Some imported PDFs label all headings as text. Match complete original
+    # headings only, never captions, translated text or mentions in prose.
+    if block.get("kind", "text") not in ("title", "text"):
+        return None
+    text = " ".join(unicodedata.normalize("NFKC", block.get("en") or "").split())
+    heading = _SECTION_NUMBER.sub("", text).rstrip(":.。 ")
+    if _REFERENCES.fullmatch(heading):
+        return "references"
+    if _APPENDIX.fullmatch(heading) or _SUPPLEMENT.fullmatch(text.rstrip(":.。 ")):
+        return "appendix"
+    if len(text) > 100 or re.search(r"[.!?。！？;；,，]$|\.\s*\.|\s\d+$", text):
+        return None
+    prefix = _APPENDIX.match(heading)
+    if prefix and re.fullmatch(r" *[.:、–—-] *.+", heading[prefix.end():]):
+        return "appendix"
+    if re.fullmatch(r"(?i:appendix [a-z0-9]) [A-Z][^.,;]*|附录 ?[a-zA-Z0-9一二三四五六七八九十] [^。；，]+", heading):
+        return "appendix"
+    if after_references and (heading.lower() in ("contents", "table of contents", "目录")
+                             or _EXTRA_EXPERIMENTS.fullmatch(heading)):
+        return "appendix"
+    match = _LETTER_SECTION.fullmatch(text)
+    if match:
+        name = match.group(1)
+        if _EXTRA_EXPERIMENTS.fullmatch(name) or _APPENDIX.fullmatch(name) or _SUPPLEMENT.fullmatch(name):
+            return "appendix"
+        if after_references and re.fullmatch(r"[A-Z][^.,;:()]{2,80}", name):
+            return "appendix"
+    return None
+
+
+_CONCLUSION = re.compile(
+    r"(?:discussion (?:and|&) )?conclusions?(?: (?:and|&|with) (?:future (?:work|research|directions?|perspectives?)|outlook|perspectives?))?"
+    r"|concluding remarks(?: and future work)?|(?:结论|总结)(?:[与和及、](?:展望|未来工作|未来研究|未来展望))?", re.I)
+_BACK_MATTER = re.compile(
+    r"acknowledg(?:e)?ments?|funding(?: statement| sources?)?|author contributions?|"
+    r"contributions? of authors|credit authorship contribution statement|"
+    r"conflicts? of interest|(?:declaration of )?competing interests?|ethics? (?:statement|declaration)|"
+    r"(?:data|code|data and code|code and data) availability(?: statement)?|"
+    r"(?:broader )?impact statement|declarations?|disclosure statement|genai usage disclosure|"
+    r"致谢|基金(?:资助|项目)|利益冲突声明|作者贡献|数据可用性声明", re.I)
+_HEADING_PREFIX = re.compile(
+    r"^(?:(?:第([一二三四五六七八九十百0-9]+)([章节]))\s*|"
+    r"(\d+(?:\.\d+)*|[IVXLCDM]+|[一二三四五六七八九十百]+)(?:[.)、:]\s*|\s+))")
+_CONTENTS = re.compile(r"contents|table of contents|目\s*录", re.I)
+_CHINESE_NUMBERS = ("", "一", "二", "三", "四", "五", "六", "七", "八", "九")
+
+
+def _heading_number(value):
+    if value and value[0].isdigit():
+        return "decimal", tuple(map(int, value.split(".")))
+    # Single C. / D. etc. in IEEE papers usually denote subsections. Do not
+    # mistake them for chapters 100 / 500. Limit roman peers to plausible numbers.
+    if value and re.fullmatch(r"X{0,3}(?:IX|IV|V?I{0,3})", value):
+        digits = [{"I": 1, "V": 5, "X": 10}[c] for c in value]
+        return "roman", (sum(-n if n < following else n for n, following in
+                             zip(digits, digits[1:] + [0])),)
+    if value and re.fullmatch(r"[一二三四五六七八九]?十?[一二三四五六七八九]?", value):
+        tens, sep, units = value.partition("十")
+        if sep:
+            return "cn", (10 * (_CHINESE_NUMBERS.index(tens) or 1) + _CHINESE_NUMBERS.index(units),)
+        if len(value) == 1:
+            return "cn", (_CHINESE_NUMBERS.index(value),)
+    return "", ()
+
+
+def _heading_info(block, text):
+    """Read only explicit hierarchy. An unnumbered title need not be a new top-level section."""
+    match = _HEADING_PREFIX.match(text)
+    number = (match[1] or match[3]) if match else ""
+    unit = match[2] if match else None
+    name = text[match.end():] if match else text
+    level = block.get("heading_level", block.get("level"))
+    explicit = type(level) is int and level > 0
+    system, ordinal = _heading_number(number)
+    if not explicit:
+        level = 2 if unit == "节" else len(ordinal) or None
+    return name.strip().rstrip(":.。 "), (level, unit or system, ordinal, explicit)
+
+
+def _next_heading(block, name, hierarchy, conclusion):
+    level, system, ordinal, explicit = hierarchy
+    depth, previous, number, known = conclusion
+    if system == previous and ordinal and number and ordinal <= number:
+        return False
+    comparable = (system == previous and ordinal and number) or (explicit and known)
+    if depth and level and comparable and block.get("kind") == "title":
+        return not re.search(r"[.!?。！？;；,，]$", name)
+    # Unnumbered "Future work" or "Limitations" may still be part of the
+    # conclusion. Only unambiguous back matter is safe in the absence of levels.
+    return bool(_BACK_MATTER.fullmatch(name))
+
+
+def deferred_sections(blocks: list[dict]) -> list[dict]:
+    """Inclusive ranges by original block, never by translated headings or page breaks."""
+    sections = []
+    conclusion = None
+    contents_page = None
+    texts = [" ".join(unicodedata.normalize("NFKC", block.get("en") or "").split()) for block in blocks]
+    header_candidates = Counter(text.casefold() for block, text in zip(blocks, texts)
+                                if block.get("bbox") and len(block["bbox"]) == 4 and block["bbox"][1] < 56)
+    for block, text in zip(blocks, texts):
+        previous = sections[-1]["kind"] if sections else None
+        page = block.get("page", 0)
+        if not previous and _CONTENTS.fullmatch(text.rstrip(":")):
+            contents_page = page
+        if contents_page is not None and (page != contents_page or not page) and (
+                re.fullmatch(r"(?:(?:1|I)[.]? )?(?:introduction|abstract|引言|摘要|绪论)", text, re.I)
+                or (block.get("kind") == "text" and len(text) > 80 and not re.search(r"\s\d+$", text))):
+            contents_page = None
+        box = block.get("bbox")
+        header = box and len(box) == 4 and (box[3] <= 30 or
+                   (box[1] < 56 and header_candidates[text.casefold()] > 1))
+        # Even if the PDF grouping mistook a running header or a contents row
+        # for a heading, it must not suppress the rest of the article.
+        eligible = (block.get("kind", "text") in ("title", "text") and contents_page is None
+                    and 0 < len(text) <= 120 and not header
+                    and not re.search(r"\.[ .]*\.|…|\s\d+$", text))
+        kind = None
+        if eligible:
+            name, hierarchy = _heading_info(block, text)
+            level = hierarchy[0]
+            kind = _deferred_heading(block, previous == "references")
+            if previous in (None, "after_conclusion") and _CONCLUSION.fullmatch(name):
+                # A subsection can have its own conclusion before the experiments.
+                # Prefer a later peer or parent conclusion, up to a reliable tail.
+                if (not conclusion or (level and conclusion[0] and level <= conclusion[0])
+                        or (previous and (not level or not conclusion[0]))):
+                    sections.clear()
+                    conclusion = hierarchy
+                    previous = None
+                kind = None
+            elif conclusion and previous in (None, "after_conclusion"):
+                if level and level > (conclusion[0] or 1):
+                    kind = None
+                elif not kind and _next_heading(block, name, hierarchy, conclusion):
+                    kind = "after_conclusion"
+        if kind and (kind != previous or kind == "after_conclusion"):
+            sections.append({"kind": kind, "start_id": block["id"], "end_id": block["id"]})
+        elif sections:
+            sections[-1]["end_id"] = block["id"]
+    return sections
 
 
 def build_prompt(raw: list[dict]) -> str:
@@ -108,7 +264,9 @@ def _group_page(raw, bounds, image, cache, force, no_llm):
                 groups = last.get("groups") if isinstance(last, dict) else None
                 if not validate(raw_ids, groups):
                     saved.update(groups=groups, fallback=False)
-            return saved
+            # 回退分组只供预览。重试时要重新调用模型，不能永久复用失败结果。
+            if no_llm or not saved["fallback"]:
+                return saved
 
     attempts = []
     errors = []

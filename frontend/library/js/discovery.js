@@ -1,24 +1,35 @@
 import {api,element,safeLink} from "./library.js";
 
-export const paperUrl=id=>"#source?paper="+encodeURIComponent(id);
-export function addButton(item,origin="catalog",read=false) {
+const folded = text => text.toLowerCase().replace(/[\s‐‑–—-]+/g, "");
+export function matchesPaper(paper, query) {
+  if (!query) return true;
+  const compact = folded(query);
+  if (compact.length >= 4 && [paper.title, paper.short_name].some(s => s && folded(s).includes(compact))) return true;
+  return [paper.id, paper.short_name, paper.title, paper.venue, paper.doi,
+    paper.arxiv_id && "arxiv:" + paper.arxiv_id].some(s => s?.toLowerCase().includes(query));
+}
+
+export function paperUrl(id,hasFulltext) {
+  const paper=encodeURIComponent(id);
+  return hasFulltext===false ? "#papers?paper="+paper : "#source?paper="+paper+"&mode=original";
+}
+export function addButton(item,origin="catalog") {
   const wrap=element("span",undefined,"discover-action");
-  const btn=element("button",read?"加入并阅读":"＋ 加入待读",read?"primary":"queue-paper");
+  const btn=element("button",item.personal_id?"查看题录":"保存题录到论文库","queue-paper");
   btn.type="button";
   btn.dataset.add=item.id;
   const note=element("small");
   note.setAttribute("role","status");
   wrap.append(btn,note);
   btn.onclick=async()=>{
-    if(item.personal_id){location.hash=paperUrl(item.personal_id);return;}
+    if(item.personal_id){location.hash=paperUrl(item.personal_id,false);return;}
     btn.disabled=true;
     note.textContent="";
     try {
       const paper=await api("/api/library/recommendations",{id:item.id,origin});
       item.personal_id=paper.id;
+      btn.textContent="查看题录";
       window.dispatchEvent(new CustomEvent("paper-added",{detail:{item,paper}}));
-      if(read)location.hash=paperUrl(paper.id);
-      else btn.textContent="已加入 · 去阅读";
     }catch(error){note.textContent=error.message;}
     finally{btn.disabled=false;}
   };
@@ -28,6 +39,6 @@ export function addButton(item,origin="catalog",read=false) {
 export function paperLink(paper,label) {
   if(paper.is_public) return safeLink(label,paper.source_url)||element("span",label);
   const link=element("a",label);
-  link.href=paperUrl(paper.id);
+  link.href=paperUrl(paper.id,paper.has_fulltext);
   return link;
 }

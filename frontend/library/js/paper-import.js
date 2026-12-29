@@ -1,6 +1,22 @@
 import {localFetch} from "./local-api.js";
 import {button, el, request} from "./reader.js";
 
+export function readingChoicesUrl(id) {
+  return "#source?" + new URLSearchParams({paper:id, mode:"reading", reading_section:"sec-summary"});
+}
+
+// Only the most recent explicit import may take the user to its paper. Polling
+// resumed after a reload or a redraw never creates a navigation request.
+let lastImport = 0;
+window.addEventListener("hashchange", () => { ++lastImport; });
+export function beginImport(dialog = null) {
+  const request = ++lastImport;
+  dialog?.addEventListener("close", () => {
+    if (request === lastImport) ++lastImport;
+  }, {once:true});
+  return () => request === lastImport && document.querySelector("dialog[open]") === dialog;
+}
+
 export function taskProgress() {
   const root = el("div", "paper-task-progress");
   root.hidden = true;
@@ -44,6 +60,45 @@ export async function waitForTask(response, report, isCurrent = () => true) {
   return null;
 }
 
+// Share a single poller even when the graph, filters or a dialog redraw a row
+// before the initial POST has returned. After a reload the API supplies fetch_task.
+const downloads = new Map();
+export function fetching(paper) {
+  return Boolean(paper.fetch_task || downloads.has(paper.id));
+}
+
+export async function fetchPaper(paper, report, isCurrent = () => true) {
+  let job = downloads.get(paper.id);
+  if (!job) {
+    job = {listeners:new Set()};
+    downloads.set(paper.id, job);
+    const start = paper.fetch_task || request("/api/library/papers/" + encodeURIComponent(paper.id) + "/fetch", {});
+    job.result = Promise.resolve(start).then(task => {
+      if (task.paper_id) return task;
+      return waitForTask(task, (message, progress) => {
+        job.latest = [message, progress];
+        for (const listener of job.listeners) listener(message, progress);
+      });
+    }).finally(() => downloads.delete(paper.id));
+  }
+  const update = (...args) => {
+    if (isCurrent()) report(...args);
+    else job.listeners.delete(update);
+  };
+  job.listeners.add(update);
+  if (job.latest) update(...job.latest);
+  try {
+    const result = await job.result;
+    if (!isCurrent()) return null;
+    if (result?.paper_id !== paper.id) throw new Error("未收到这篇论文的全文，请重试。");
+    paper.has_fulltext = true;
+    return result;
+  } finally {
+    job.listeners.delete(update);
+    delete paper.fetch_task;
+  }
+}
+
 export async function uploadPDF(file, paperId, {batch = false} = {}) {
   const query = new URLSearchParams({filename: file.name});
   if (paperId) query.set("paper_id", paperId);
@@ -59,8 +114,9 @@ export async function uploadPDF(file, paperId, {batch = false} = {}) {
 }
 
 const batchMessages = {
-  imported: "已导入论文库。",
+  imported: "已加入论文库和阅读工作台。",
   duplicate: "与库中 PDF 内容相同，已跳过。",
+  restored: "已恢复到论文库和阅读工作台。",
   conflict: "同一论文已有不同版本，已保留库中原件。",
 };
 

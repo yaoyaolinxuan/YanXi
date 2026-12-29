@@ -2,12 +2,13 @@
 
 import hashlib
 import json
+import os
 import re
 from importlib import import_module
 from inspect import iscoroutinefunction
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Annotated
+from typing import Annotated, Literal
 
 import pymupdf
 from fastapi import APIRouter, HTTPException, UploadFile
@@ -23,6 +24,14 @@ router = APIRouter(prefix="/api/reading")
 
 class StatusBody(BaseModel):
     status: store.Status
+
+
+class PrepareBody(BaseModel):
+    mode: Literal["full", "summary", "translate"] = "full"
+
+
+class SectionBody(BaseModel):
+    start_id: Annotated[str, StringConstraints(pattern=r"^p[1-9][0-9]*-b[1-9][0-9]*$", max_length=40)]
 
 
 class MaterialBody(BaseModel):
@@ -44,7 +53,9 @@ def require_paper(paper_id):
 
 
 @router.get("/papers")
-def papers():
+def papers(scope: str | None = None):
+    if store.team and scope == "reading":
+        return store.team.papers(reading_only=True)
     return store.list_papers()
 
 
@@ -75,7 +86,7 @@ def _discard_previous_version(paper_id, directory):
         db.execute("DELETE FROM components WHERE paper_id=? AND origin='extracted'", (paper_id,))
         if store.team:
             db.execute("DELETE FROM reading_shared_ids WHERE paper_id=?", (paper_id,))
-    for pattern in ("blocks.json", "glossary.json", "summary.json", "components.json",
+    for pattern in ("blocks.json", "glossary.json", "summary.json", "components.json", "processed-document",
                     "seg/p*.json", "tr/p*.json", store.qa_cache_filename()):
         for old in directory.glob(pattern):
             old.unlink()
@@ -84,7 +95,8 @@ def _discard_previous_version(paper_id, directory):
 @router.post("/papers")
 def upload_paper(file: UploadFile):
     if store.team:
-        return store.team.prepare(store.team.import_pdf(file))
+        # In the integrated workbench only an explicit /prepare starts reading.
+        return {"paper_id": store.team.import_pdf(file)}
     root = store.ROOT / "data" / "papers"
     root.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=root, suffix=".pdf", delete_on_close=False) as tmp:
@@ -124,15 +136,27 @@ def upload_paper(file: UploadFile):
 
 
 @router.post("/papers/{paper_id:path}/prepare")
-def prepare_paper(paper_id: str):
+def prepare_paper(paper_id: str, body: PrepareBody | None = None):
     if not store.team:
         raise HTTPException(409, "请在研析工作台打开已收藏的 PDF")
-    return store.team.prepare(paper_id)
+    return store.team.prepare(paper_id, body.mode if body else None)
 
 
 @router.get("/papers/{paper_id:path}/job")
 def paper_job(paper_id: str):
-    return pipeline.job_snapshot(paper_id)
+    return pipeline.job_snapshot(paper_id, current_only=True)
+
+
+@router.post("/papers/{paper_id:path}/translate-section", status_code=202)
+def translate_section(paper_id: str, body: SectionBody):
+    require_paper(paper_id)
+    try:
+        started = pipeline.start_section(paper_id, body.start_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if not started:
+        raise HTTPException(409, "论文正在处理中，请等待当前任务结束")
+    return {"paper_id": paper_id, "section_start": body.start_id}
 
 
 @router.get("/papers/{paper_id:path}/progress")
@@ -149,9 +173,27 @@ def paper_progress(paper_id: str):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+def _reading_scope(paper_id, token):
+    """Opaque local-storage key. Never send a database path or paper text to the client."""
+    if store.team:
+        workspace = store.team.db_path
+    else:
+        from .summary import paper_dir
+        workspace = Path(os.environ.get("APP_DB", store.ROOT / "data/app.db"))
+        source = paper_dir(paper_id) / "paper.pdf"
+        if not source.is_file():
+            return None
+        with source.open("rb") as pdf:
+            token = hashlib.file_digest(pdf, "sha256").hexdigest()
+    key = json.dumps([str(workspace.resolve()), paper_id, token])
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
 @router.post("/papers/{paper_id:path}/review", status_code=202)
 def prepare_review(paper_id: str):
     paper = require_paper(paper_id)
+    if paper.get("is_trashed"):
+        raise HTTPException(409, "论文已移入回收站，请先恢复")
     if store.team:
         store.upsert_paper(paper)
     if not pipeline.start_review(paper_id):
@@ -221,9 +263,11 @@ def paper_detail(paper_id: str):
     paper = require_paper(paper_id)
     review = store.get_review(paper_id)
     job = pipeline.job_snapshot(paper_id)
-    running = not job["finished"] and job["progress"]["stage"] == "review"
-    current = not store.team or store.team.current_edition(paper_id)
+    token = store.team.current_document(paper_id) if store.team else None
+    current = not store.team or bool(token)
+    running = (current or job.get("mode") == "review") and not job["finished"] and job["progress"]["stage"] == "review"
     blocks = store.get_blocks(paper_id, shared_ids=True) if current else []
+    saved = store.get_summary(paper_id) if current else None
     info = reviews.status(paper_id, review, running)
     if (not review and info["state"] in ("idle", "unavailable") and reviews.preview(paper, blocks)):
         # 补录归档后，以当前可读原文为准，不再显示上一次在线检索的失败提示。
@@ -231,7 +275,10 @@ def paper_detail(paper_id: str):
     return {
         "paper": paper,
         "blocks": blocks,
-        "summary": store.get_summary(paper_id) if current else None,
+        "reading_scope": _reading_scope(paper_id, token) if blocks else None,
+        "deferred_sections": pipeline.pending_sections(blocks),
+        "summary": saved,
+        "stages": store.team.stage_state(paper_id, token, blocks, saved) if store.team else None,
         "review": review,
         "review_status": info,
         "components": store.list_components(paper_id),

@@ -1,12 +1,13 @@
 """Exercise the shared catalog and clips with generated, offline PDFs."""
 import hashlib
+from unittest.mock import Mock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pymupdf
 import pytest
 
-from backend.library import components, init_catalog, materials, server
+from backend.library import components, init_catalog, materials, paper_store, server
 from backend.reading import pipeline, router, segment, store, team
 from backend.shared import workspace
 
@@ -23,6 +24,8 @@ def bridge(tmp_path, monkeypatch):
     db = tmp_path / "workspace.sqlite3"
     server.initialize_workspace(db)
     team.init_team(db)
+    for pid in ("arxiv:2205.13504", "arxiv:2401.99991"):
+        init_catalog.upsert_paper(db, dict(id=pid, title="Archive " + pid, short_name="Survey", venue="Journal", year=2024))
     processed = []
 
     def offline_segmentation(paper_id, path, prepare):
@@ -45,15 +48,78 @@ def bridge(tmp_path, monkeypatch):
 def upload(client, data):
     result = client.post("/api/reading/papers", files={"file": ("example.pdf", data, "application/pdf")})
     assert result.status_code == 200, result.text
+    assert set(result.json()) == {"paper_id"}
     return result.json()["paper_id"]
+
+
+def upload_and_prepare(client, data):
+    pid = upload(client, data)
+    assert client.post("/api/reading/papers/" + pid + "/prepare").is_success
+    return pid
+
+
+def test_compat_upload_waits_for_explicit_prepare_even_on_repeat(bridge, monkeypatch):
+    client, db, processed = bridge
+    models = Mock()
+    monkeypatch.setattr(team, "models", models)
+    original = pdf("arXiv:2401.99991 [cs.LG] Full text without model processing.")
+    pid = upload(client, original)
+    assert pid == "arxiv:2401.99991"
+    assert upload(client, original) == pid
+    assert paper_store.source_pdf(db, pid).read_bytes() == original
+    path = "/api/reading/papers/" + pid
+    detail = client.get(path).json()
+    assert detail["paper"]["has_fulltext"] and detail["paper"]["status"] == "to_read"
+    assert not any(detail["stages"].values())
+    assert not detail["blocks"] and detail["summary"] is None and detail["reading_scope"] is None
+    assert client.get(path + "/job").json()["started_at"] is None
+    assert not processed and team.current_document(pid) is None
+    assert not models.mock_calls
+    assert client.post(path + "/prepare", json={"mode": "full"}).is_success
+    assert processed == [pid] and client.get(path).json()["blocks"]
+    assert init_catalog.get_paper(db, pid)["status"] == "to_read"
+
+
+def test_resume_scope_is_stable_and_bound_to_current_pdf_and_paper(bridge):
+    client, db, _ = bridge
+    pid = upload_and_prepare(client, pdf("arXiv:2205.13504 [cs.LG] Original text on page one."))
+    assert pid == "arxiv:2205.13504"
+    initial = init_catalog.get_paper(db, pid)["status"]
+    url = "/api/reading/papers/" + pid
+    token = client.get(url).json()["reading_scope"]
+    assert token and str(db.parent) not in token
+    assert client.get(url).json()["reading_scope"] == token
+    other = upload_and_prepare(client, pdf("A different paper."))
+    assert client.get("/api/reading/papers/" + other).json()["reading_scope"] != token
+    assert upload_and_prepare(client, pdf("arXiv:2205.13504 [cs.LG] A new version.")) == pid
+    assert client.get(url).json()["reading_scope"] not in (token, None)
+    assert init_catalog.get_paper(db, pid)["status"] == initial
+
+
+def test_section_translation_checks_current_edition_and_trash(bridge):
+    client, db, _ = bridge
+    pid = upload_and_prepare(client, pdf("A short paper."))
+    path = "/api/reading/papers/" + pid
+    first, = store.get_blocks(pid)
+    heading = {**first, "id": "p1-b2", "kind": "title", "en": "References"}
+    store.replace_blocks(pid, [first, heading, {**first, "id": "p1-b3", "en": "[1] Source."}])
+    body = {"start_id": heading["id"]}
+    assert client.get(path).json()["deferred_sections"][0]["start_id"] == heading["id"]
+    init_catalog.set_trashed(db, pid, True)
+    assert client.post(path + "/translate-section", json=body).status_code == 409
+    init_catalog.set_trashed(db, pid, False)
+    marker = store.ROOT / "data" / "papers" / store.paper_folder(pid) / "document-id"
+    marker.write_text("superseded")
+    assert client.get(path).json()["deferred_sections"] == []
+    assert client.post(path + "/translate-section", json=body).status_code == 409
+    assert pipeline.job_snapshot(pid)["started_at"] is None
 
 
 def test_upload_canonical_id_state_clip_and_immutable_source(bridge):
     client, db, processed = bridge
-    init_catalog.upsert_paper(db, dict(id="arxiv:2205.13504", title="Archive Survey", short_name="Survey", venue="Journal", year=2024))
     original = pdf("arXiv:2205.13504 [cs.LG] Original evidence from our integration test.")
     revised = pdf("arXiv:2205.13504 [cs.LG] Revised evidence from our integration test.")
-    pid = upload(client, original)
+    pid = upload_and_prepare(client, original)
     assert pid == "arxiv:2205.13504"
     path = "/api/reading/papers/" + pid
     first = client.get(path).json()
@@ -75,6 +141,10 @@ def test_upload_canonical_id_state_clip_and_immutable_source(bridge):
     assert client.post(path + "/prepare").is_success
     assert processed == [pid]
     assert upload(client, revised) == pid
+    waiting = client.get(path).json()
+    assert processed == [pid] and paper_store.source_pdf(db, pid).read_bytes() == revised
+    assert waiting["paper"]["has_fulltext"] and not waiting["blocks"] and waiting["reading_scope"] is None
+    assert client.post(path + "/prepare").is_success
     assert processed == [pid, pid]
     second = client.get(path).json()
     assert "Revised evidence" in second["blocks"][0]["en"]
@@ -90,10 +160,40 @@ def test_upload_canonical_id_state_clip_and_immutable_source(bridge):
     assert components.search(db, paper_id=pid) == []
 
 
+def test_trashing_a_processed_upload_keeps_summary_materials_and_links(bridge):
+    client, db, processed = bridge
+    original = pdf("A local article about forecasting.")
+    pid = upload_and_prepare(client, original)
+    path = "/api/reading/papers/" + pid
+    block, = client.get(path).json()["blocks"]
+    card = client.post("/api/reading/materials", json={
+        "paper_id": pid, "block_id": block["id"], "tags": [], "note": "keep"
+    }).json()
+    summary = {"paper_id": pid, "items": [{"field": "method", "text": "示例", "sources": [block["id"]]}]}
+    store.set_summary(pid, summary)
+    init_catalog.set_trashed(db, pid, True)
+    assert pid not in {p["id"] for p in client.get("/api/reading/papers").json()}
+    assert client.get(path).json()["paper"]["is_trashed"]
+    assert client.get(path).json()["summary"] == summary
+    assert materials.material(db, card["id"])["note"] == "keep"
+    assert "forecasting" in workspace.block_source(db, pid, block["shared_id"])["en"]
+    with pytest.raises(init_catalog.CatalogProblem) as err:
+        init_catalog.delete_paper(db, pid)
+    assert err.value.code == "paper_in_use"
+    assert upload(client, original) == pid
+    assert processed == [pid]
+    detail = client.get(path).json()
+    assert not detail["paper"]["is_trashed"]
+    assert detail["summary"] == summary and detail["blocks"] == [block]
+
+
 def test_local_paper_reuses_library_identity_and_new_paper_needs_preparation(bridge):
-    client, db, _ = bridge
+    client, db, processed = bridge
     source = pdf("A local article without an archive identifier.")
-    assert upload(client, source) == "local:" + hashlib.sha256(source).hexdigest()
+    local = upload(client, source)
+    assert local == "local:" + hashlib.sha256(source).hexdigest()
+    assert init_catalog.get_paper(db, local)["title"] == "example"
+    assert not processed
     pid = "arxiv:2310.06625"
     init_catalog.upsert_paper(db, dict(id=pid, title="Text", short_name="Text", venue="Journal", year=2024))
     detail = client.get("/api/reading/papers/" + pid)

@@ -1,13 +1,24 @@
+import {mountMultiSearch, sourceNames} from "./multi-search.js";
+import {mountReferenceManager} from "./reference-manager.js";
+import {paperUrl} from "./discovery.js";
 import {api, element, safeLink} from "./library.js";
 import {localFetch} from "./local-api.js";
-import {importPDFBatch, waitForTask} from "./paper-import.js";
+import {request} from "./reader.js";
+import {beginImport, fetchPaper, importPDFBatch, readingChoicesUrl, taskProgress} from "./paper-import.js";
 
 const $ = selector => document.querySelector(selector);
 const endpoint = "/api/library/arxiv";
 
-function readingLink(id, label = "阅读原文") {
-  const link = element("a", label);
-  link.href = "#source?" + new URLSearchParams({mode:"original", paper:id});
+function paperAction(id, fulltext = true) {
+  const link = element("a", fulltext ? "阅读原文" : "查看题录");
+  link.href = paperUrl(id, fulltext);
+  link.onclick = () => link.closest("dialog")?.close();
+  return link;
+}
+
+function choicesAction(id) {
+  const link = element("a", "选择处理方式");
+  link.href = readingChoicesUrl(id);
   link.onclick = () => link.closest("dialog")?.close();
   return link;
 }
@@ -25,27 +36,37 @@ async function download(item) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
 
-function resultCard(item, changed) {
+function resultCard(item, changed, provider) {
+  const pubmed = provider === "pubmed", metadata = provider !== "arxiv";
   const article = element("article");
-  const meta = element("p", [item.date, "arXiv:" + item.arxiv_id].filter(Boolean).join(" · "), "intake-meta");
-  const source = safeLink("原文 ↗", item.source_url);
+  const fields = metadata ? [item.year || "年份待核对", item.venue, pubmed && "PMID " + item.pmid]
+                        : [item.date, "arXiv:" + item.arxiv_id];
+  const meta = element("p", fields.filter(Boolean).join(" · "), "intake-meta");
+  const source = safeLink(metadata ? sourceNames[provider] + " ↗" : "arXiv 来源页 ↗", item.source_url);
   if (source) meta.append("　", source);
+  if (pubmed && item.pmc_url) meta.append("　", safeLink("PMC ↗", item.pmc_url));
   const heading = item.short_name && !item.title.includes(item.short_name)
     ? item.short_name + " · " + item.title : item.title;
-  article.append(meta, element("h3", heading));
+  article.append(meta, element("h3", heading || "暂无题名，请前往来源页核对"));
   if (item.authors.length) {
     const byline = item.authors.slice(0, 6).join(", ") + (item.authors.length > 6 ? " 等" : "");
     article.append(element("p", byline, "intake-authors"));
+  } else if (metadata) {
+    article.append(element("p", "未提供作者", "intake-authors"));
   }
+  if (metadata && item.doi) article.append(element("p", "DOI " + item.doi, "intake-meta"));
   if (item.abstract) {
     const details = element("details");
     details.append(element("summary", "摘要"), element("p", item.abstract));
     article.append(details);
+  } else if (metadata) {
+    article.append(element("p", "未提供摘要", "intake-meta"));
   }
   const actions = element("div", undefined, "intake-options");
   const note = element("p", "", "intake-state");
   note.setAttribute("role", "status");
-  article.append(actions, note);
+  const progress = taskProgress();
+  article.append(actions, progress.root, note);
 
   function buttons() {
     actions.replaceChildren();
@@ -59,6 +80,10 @@ function resultCard(item, changed) {
         try {
           await execute();
         } catch (error) {
+          if (error.code === "in_trash") {
+            item.in_trash = true;
+            item.can_enrich = false;
+          }
           note.dataset.error = "true";
           note.textContent = error.message;
         } finally {
@@ -67,32 +92,66 @@ function resultCard(item, changed) {
       };
       actions.append(button);
     }
-    async function save() {
-      note.textContent = "正在保存题录…";
-      const paper = await api(endpoint, {id:item.id});
+    async function save(restore = false) {
+      note.textContent = restore ? "正在恢复题录…" : "正在保存题录…";
+      const payload = item.token ? {token:item.token} : {id:item.id};
+      if (restore) payload.restore = true;
+      const paper = await request("/api/library/" + (item.token ? "references/save" : provider), payload);
       item.personal_id = paper.id;
-      note.textContent = "已加入论文库，仅保存题录。";
-      changed();
+      item.in_trash = false;
+      item.has_fulltext = Boolean(paper.has_fulltext);
+      if (paper.save_status === "existing") {
+        note.textContent = "这篇论文已在论文库中，无需重复保存。";
+      } else if (paper.save_status === "restored") {
+        note.textContent = "已恢复原记录。" + (item.has_fulltext ? "本机全文已回到阅读工作台。" : "");
+      } else {
+        note.textContent = "题录已保存到论文库。导入全文后才会出现在阅读工作台。";
+      }
+      changed(item.has_fulltext ? [paper.id] : []);
     }
-    if (item.has_fulltext) {
-      actions.append(element("span", "已导入工作台"), readingLink(item.personal_id));
+    if (metadata) {
+      if (item.ambiguous) {
+        actions.append(element("span", "有多条记录匹配编号，请先核对论文库。"));
+      } else if (item.in_trash && item.title) {
+        action("从回收站恢复", () => save(true), "", "恢复原有题录、全文和个人阅读标记");
+      } else if (item.personal_id && !item.in_trash) {
+        actions.append(element("span", item.personal_id === item.id ? "已加入论文库" : "相同编号的论文已入库"),
+                       paperAction(item.personal_id, false));
+        if (item.has_fulltext) actions.append(paperAction(item.personal_id), choicesAction(item.personal_id));
+      } else if (item.title) {
+        action("保存题录到论文库", save, "primary", "将题录和摘要加入论文库，不下载 PDF");
+      }
+      return;
+    }
+    if (item.in_trash) {
+      action("从回收站恢复", () => save(true), "primary", "恢复到论文库，已有全文的论文也会回到阅读工作台");
+    } else if (item.has_fulltext) {
+      actions.append(element("span", "本机全文 · 已加入阅读工作台"), paperAction(item.personal_id), choicesAction(item.personal_id), paperAction(item.personal_id, false));
     } else {
-      action("下载并导入工作台", async () => {
+      action("下载全文到工作台", async () => {
+        const dialog = article.closest("dialog");
+        const follow = beginImport(dialog);
         if (!item.personal_id) await save();
         try {
-          note.textContent = "正在下载全文并导入工作台…";
-          const task = await api("/api/library/papers/" + encodeURIComponent(item.personal_id) + "/fetch", {});
-          const result = task.paper_id ? task : await waitForTask(task, message => {note.textContent = message;});
-          if (!result?.paper_id) throw Error("全文暂不可用，请重试。");
-          item.has_fulltext = true;
-          note.textContent = "全文已保存到本机，可在阅读工作台的「我的论文」中打开。";
-          changed();
+          if (!item.has_fulltext) {
+            note.textContent = "";
+            progress.update("正在下载全文并导入工作台…");
+            await fetchPaper({id:item.personal_id}, progress.update);
+            item.has_fulltext = true;
+          }
+          note.textContent = "全文已加入阅读工作台，可阅读原文或选择处理方式。";
+          const showChoices = article.isConnected && follow();
+          if (showChoices) dialog.close();
+          changed([item.personal_id], showChoices);
         } catch (error) {
-          throw Error("全文获取失败。题录已保留，可重试。" + error.message);
+          if (error.code === "in_trash") throw error;
+          throw Error("下载失败。" + error.message);
+        } finally {
+          progress.hide();
         }
-      }, "primary", "保存题录和 PDF，可在阅读工作台打开全文");
-      if (!item.personal_id) action("加入论文库", save, "", "只保存题录，标为待读，不下载 PDF");
-      else actions.append(element("span", "已加入论文库"));
+      }, "primary", "下载后可选仅摘要、仅翻译或精读，不会自动处理");
+      if (!item.personal_id) action("保存题录到论文库", save, "", "仅保存题录，不下载 PDF，不加入阅读工作台");
+      else actions.append(element("span", "已加入论文库 · 仅题录"), paperAction(item.personal_id, false));
     }
     if (item.can_enrich) action("补全题录", async () => {
       await api(endpoint, {id:item.id, enrich:true});
@@ -100,31 +159,42 @@ function resultCard(item, changed) {
       note.textContent = "已补全缺失的题录信息。";
       changed();
     });
-    action("下载 PDF", async () => {
+    action("仅下载 PDF 到浏览器", async () => {
       note.textContent = "正在下载 arXiv 原件…";
       await download(item);
-      note.textContent = "已交给浏览器下载。";
+      note.textContent = "请在浏览器的下载记录中查看 PDF。论文库和阅读工作台保持不变。";
     }, "", "仅通过浏览器下载 PDF，不导入工作台");
   }
   buttons();
   return article;
 }
 
-function mountSearch(changed) {
-  const dialog = $("#arxiv-dialog");
-  const form = $("#arxiv-search"), query = $("#arxiv-query"), notice = $("#arxiv-notice");
-  const results = $("#arxiv-results"), pages = $("#arxiv-pages");
-  const prev = $("#arxiv-prev"), next = $("#arxiv-next");
+function mountSearch(changed, provider) {
+  const pubmed = provider === "pubmed";
+  const part = id => $("#" + provider + "-" + id);
+  const dialog = part("dialog");
+  const form = part("search"), query = part("query"), notice = part("notice");
+  const results = part("results"), pages = part("pages");
+  const prev = part("prev"), next = part("next");
   let page, current;
+  function setBusy(busy) {
+    form.ariaBusy = String(busy);
+    query.readOnly = busy;
+    for (const input of form.elements) if (input !== query) input.disabled = busy;
+  }
+  function resultLabel(params) {
+    return "「" + params.q + "」 · " + (params.sort === "newest" ? "最新发表" : "相关性");
+  }
   async function search(target, params, cachedOnly = false) {
     if (form.ariaBusy === "true") return;
     const paging = !cachedOnly && params === current;
-    form.ariaBusy = "true";
-    for (const input of form.elements) input.disabled = true;
+    const restoreFocus = form.contains(document.activeElement) || pages.contains(document.activeElement);
+    setBusy(true);
     pages.hidden = true;
-    notice.textContent = cachedOnly ? "正在核对本地入库状态…" : "正在检索 arXiv 论文…";
+    notice.textContent = cachedOnly ? "正在核对本地入库状态…" : "正在检索 " + (pubmed ? "PubMed" : "arXiv") + " 论文…";
     const slow = setTimeout(() => {
-      if (!cachedOnly) notice.textContent = "仍在等待在线结果。arXiv 不可用时会自动尝试 DataCite 和本地目录。";
+      if (!cachedOnly) notice.textContent = pubmed ? "正在等待 PubMed 题录和摘要…"
+        : "仍在等待在线结果。arXiv 不可用时会自动尝试 DataCite 和本地目录。";
     }, 4000);
     notice.dataset.error = "false";
     if (!paging) results.replaceChildren();
@@ -132,12 +202,13 @@ function mountSearch(changed) {
     try {
       const request = new URLSearchParams({...params, page:target});
       if (cachedOnly) request.set("cached_only", "1");
-      const data = await api(endpoint + "?" + request);
+      const data = pubmed ? await api("/api/library/pubmed/search", Object.fromEntries(request))
+                          : await api(endpoint + "?" + request);
       page = data.page;
       current = params;
       const count = data.items.length ? "共 " + data.total + " 条结果 · 第 " + page + " 页" : "未找到论文，试试英文关键词或编号。";
-      notice.textContent = [count, data.notice].filter(Boolean).join("　");
-      results.replaceChildren(...data.items.map(item => resultCard(item, changed)));
+      notice.textContent = [resultLabel(params), count, data.notice].filter(Boolean).join("　");
+      results.replaceChildren(...data.items.map(item => resultCard(item, changed, provider)));
       prev.disabled = page <= 1;
       next.disabled = !data.has_more;
       pages.hidden = prev.disabled && next.disabled;
@@ -146,17 +217,19 @@ function mountSearch(changed) {
       if (paging) pages.hidden = false;
       else current = null;
       notice.dataset.error = "true";
-      notice.textContent = error.message + (paging ? " 仍显示第 " + page + " 页，可重试翻页。" : "");
+      notice.textContent = error.message + (paging ? " 仍显示" + resultLabel(params) + "的第 " + page + " 页，可重试翻页。" : "");
     } finally {
       clearTimeout(slow);
-      form.ariaBusy = "false";
-      for (const input of form.elements) input.disabled = false;
+      setBusy(false);
+      if (restoreFocus && dialog.open && document.activeElement === document.body) {
+        query.focus({preventScroll:true});
+      }
     }
   }
   form.onsubmit = event => {
     event.preventDefault();
     if (!query.value.trim()) {query.focus(); return;}
-    search(1, {q:$("#arxiv-field").value + query.value.trim(), sort:$("#arxiv-sort").value});
+    search(1, {q:(part("field")?.value || "") + query.value.trim(), sort:part("sort").value});
   };
   prev.onclick = () => search(page - 1, current);
   next.onclick = () => search(page + 1, current);
@@ -171,7 +244,7 @@ function mountBatch(changed) {
   const notice = $("#batch-notice"), progress = $("#batch-progress");
   const pickers = dialog.querySelectorAll("[data-pick]");
   const launchers = document.querySelectorAll('[data-intake="batch"]');
-  const labels = {imported:"已导入", duplicate:"已跳过", conflict:"版本冲突", failed:"失败"};
+  const labels = {imported:"已导入", restored:"已恢复", duplicate:"已跳过", conflict:"版本冲突", failed:"失败"};
   let files = [], stopping = false;
   for (const picker of pickers) {
     const input = document.getElementById(picker.dataset.pick);
@@ -203,6 +276,7 @@ function mountBatch(changed) {
     const total = files.length;
     Object.assign(progress, {value:0, max:total, hidden:false});
     const counts = {};
+    const saved = new Set();
     function update({index,status,message,paperId}) {
       const row = list.children[index];
       row.dataset.status = status;
@@ -214,7 +288,10 @@ function mountBatch(changed) {
       }
       progress.value = index + 1;
       counts[status] = (counts[status] || 0) + 1;
-      if (paperId && status !== "conflict") row.append(readingLink(paperId, "打开"));
+      if (paperId && status !== "conflict") {
+        saved.add(paperId);
+        row.append(paperAction(paperId), choicesAction(paperId));
+      }
     }
     try {
       await importPDFBatch(files, update, () => stopping);
@@ -228,19 +305,21 @@ function mountBatch(changed) {
       stop.hidden = true;
       for (const b of launchers) b.textContent = "批量导入";
       for (const b of pickers) b.disabled = false;
-      if (counts.imported) changed();
+      if (saved.size) changed([...saved]);
     }
   };
 }
 
 export function mountIntake(changed) {
+  mountMultiSearch(resultCard, changed);
+  mountReferenceManager(changed);
   mountBatch(changed);
-  const refreshResults = mountSearch(changed);
+  const refreshResults = {arxiv:mountSearch(changed, "arxiv"), pubmed:mountSearch(changed, "pubmed")};
   for (const button of document.querySelectorAll("[data-intake]")) {
     const dialog = document.getElementById(button.dataset.intake + "-dialog");
     button.onclick = () => {
       dialog.showModal();
-      if (button.dataset.intake === "arxiv") refreshResults();
+      refreshResults[button.dataset.intake]?.();
     };
     dialog.querySelector("[data-close]").onclick = () => dialog.close();
   }

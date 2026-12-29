@@ -1,22 +1,23 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="sepia" data-size="m" data-lines="on">
+<html lang="zh-CN" data-theme="sepia" data-size="17" data-lines="on">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>研析 · 科研工作台</title>
 <script src="/api/profile.js"></script>
 <link rel="stylesheet" href="/profile.css">
 <script src="/appearance.js"></script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23433422'/%3E%3Cpath d='M5 7Q11 6 15 9V25Q11 22 5 23ZM27 7Q21 6 17 9V25Q21 22 27 23Z' fill='%23f4ecd8'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/reader.css"><link rel="stylesheet" href="/reading-home.css"><link rel="stylesheet" href="/full-reader.css"><link rel="stylesheet" href="/writer.css"><link rel="stylesheet" href="/vector-editor.css"><link rel="stylesheet" href="/components.css"><link rel="stylesheet" href="/deadlines.css">
-<link rel="stylesheet" href="/draft-library.css"><link rel="stylesheet" href="/experiments.css">
+<link rel="stylesheet" href="/draft-library.css"><link rel="stylesheet" href="/experiments.css?v=compare1">
 <link rel="stylesheet" href="/material-tools.css"><link rel="stylesheet" href="/bibliography.css">
 <link rel="stylesheet" href="/writing-body.css">
-<link rel="stylesheet" href="/paper-graph.css"><link rel="stylesheet" href="/frontier.css"><link rel="stylesheet" href="/model-settings.css">
-<link rel="stylesheet" href="/reading/research.css">
-<link rel="stylesheet" href="/paper-intake.css">
-<link rel="stylesheet" href="/overview.css"></head>
+<link rel="stylesheet" href="/paper-graph.css?v=scope2"><link rel="stylesheet" href="/frontier.css?v=refresh1"><link rel="stylesheet" href="/model-settings.css?v=skills1">
+<link rel="stylesheet" href="/reading/research.css?v=reading2">
+<link rel="stylesheet" href="/paper-intake.css?v=sources1">
+<link rel="stylesheet" href="/reference-manager.css">
+<link rel="stylesheet" href="/overview.css?v=marks1"></head>
 <body>
 <header class="workbench-header"><div class="top">
 <div class="masthead">
-  <a class="brand" href="#overview">研析 <span class="profile-label">｜ 计算机</span></a>
+  <a class="brand" href="#overview">研析 <span class="profile-label">｜ 通用研究</span></a>
 </div>
 <nav aria-label="工作区">
   <div class="nav-links">
@@ -28,10 +29,10 @@
     <summary aria-label="页面显示设置" title="字号、线条与配色">显示</summary>
     <div class="nav-popover">
   <div id="appearance" role="group" aria-label="页面显示设置">
-    <div role="group" aria-label="正文字号">
-      <button type="button" data-font-size="s" aria-label="小号字" title="小号字">小</button>
-      <button type="button" data-font-size="m" aria-label="中号字" title="中号字">中</button>
-      <button type="button" data-font-size="l" aria-label="大号字" title="大号字">大</button>
+    <div class="font-control">
+      <label for="font-size">字号</label>
+      <input id="font-size" type="range" min="13" max="21" step="1" value="17">
+      <output id="font-value" for="font-size">17 px</output>
     </div>
     <button type="button" id="toggle-lines" title="切换装饰线条">线条</button>
     <div role="group" aria-label="页面配色">
@@ -62,14 +63,22 @@
           <input type="search" aria-label="搜索论文库" placeholder="论文标题、简称或编号" maxlength="300">
           <button type="submit">查找</button>
         </div>
-        <button type="button" class="primary" data-intake="arxiv" aria-haspopup="dialog">检索 arXiv</button>
-        <button type="button" data-intake="batch" aria-haspopup="dialog">批量导入</button>
+        <div class="ov-search-actions">
+          <button type="button" class="primary" data-intake="arxiv" aria-haspopup="dialog">检索 arXiv</button>
+          <button type="button" data-intake="pubmed" aria-haspopup="dialog">检索 PubMed</button>
+          <button type="button" data-intake="batch" aria-haspopup="dialog">批量导入</button>
+        </div>
+        <div class="reference-tools">
+          <button type="button" data-multi-search aria-haspopup="dialog">多库检索</button>
+          <button type="button" data-references aria-haspopup="dialog" title="连接 Zotero 或导出 Obsidian 论文卡片">文献管理</button>
+        </div>
       </form>
     </div>
     <div class="ov-stats">
-      <a href="#papers?scope=all&amp;q=" data-store="papers" title="仅统计已入库论文，点击进入论文库"><span>已入库</span><strong data-count="papers">—</strong> 篇</a>
-      <a href="#papers?scope=all&amp;status=to_read" data-status="to_read"><span>待读</span><strong data-count="to_read">—</strong> 篇</a>
-      <a href="#papers?scope=all&amp;status=deep_read" data-status="deep_read"><span>已精读</span><strong data-count="deep_read">—</strong> 篇</a>
+      <a href="#papers?scope=mine" data-store="papers" title="仅统计已入库论文，点击进入论文库"><span>已入库</span><strong data-count="papers">—</strong> 篇</a>
+      <a href="#papers?scope=mine&amp;status=to_read" data-status="to_read" title="按个人阅读标记筛选"><span>个人待读</span><strong data-count="to_read">—</strong> 篇</a>
+      <a href="#papers?scope=mine&amp;status=deep_read" data-status="deep_read" title="按个人阅读标记筛选"><span>个人已精读</span><strong data-count="deep_read">—</strong> 篇</a>
+      <a href="#papers?availability=fulltext&amp;ai=full" data-ai="full" title="仅统计当前本机全文已生成的 AI 精读"><span>AI 精读已生成</span><strong data-count="ai_full">—</strong> 篇</a>
     </div>
   </div>
   <p id="overview-error" role="alert" hidden></p>
@@ -81,7 +90,7 @@
     </div>
     <ol>
       <li><a href="#frontier"><strong>发现论文</strong><span id="ov-frontier-time">浏览科研前沿</span></a></li>
-      <li><a href="#source"><strong>阅读论文</strong><span><b data-count="fulltext">—</b> 篇已有全文</span></a></li>
+      <li><a href="#source"><strong>阅读论文</strong><span><b data-count="fulltext">—</b> 篇本机全文</span></a></li>
       <li><a href="#source?mode=original"><strong>摘选与提取</strong><span><b data-count="materials">—</b> 条素材 · <b data-count="components">—</b> 个组件</span></a></li>
       <li><a href="#experiments"><strong>实验分析</strong><span><b data-count="experiments">—</b> 项实验</span></a></li>
       <li><a href="#write"><strong>论文写作</strong><span><b data-count="drafts">—</b> 份草稿</span></a></li>
@@ -107,10 +116,12 @@
 <section id="source" aria-label="阅读工作台" hidden>
   <div id="reading-modes" class="reading-modes" role="navigation" aria-label="阅读模式" hidden>
     <a data-mode="reading" href="#source">精读与问答</a><a data-mode="original" href="#source?mode=original">原文与素材</a>
-    <div class="intake-actions">
-      <button type="button" data-intake="arxiv" aria-haspopup="dialog">检索 arXiv</button>
-      <button type="button" data-intake="batch" aria-haspopup="dialog">批量导入</button>
-    </div>
+<div class="intake-actions">
+  <button type="button" data-intake="arxiv" aria-haspopup="dialog">检索 arXiv</button>
+  <button type="button" data-intake="pubmed" aria-haspopup="dialog">检索 PubMed</button>
+  <button type="button" data-intake="batch" aria-haspopup="dialog">批量导入</button>
+  <button type="button" data-multi-search aria-haspopup="dialog">多库检索</button>
+</div>
     <div id="reading-tools" class="reading-tools" role="group" aria-label="原文工具" hidden>
       <a data-tool="methods">提取方法组件</a><a data-tool="figures">套用此图版式</a>
       <a data-tool="outline">用这个结构开篇</a><a data-tool="paper_outline">按全文结构建提纲</a>
@@ -123,7 +134,8 @@
 <section id="settings" aria-labelledby="model-settings-heading" hidden>
   <div class="model-settings-head">
     <div><h1 id="model-settings-heading">模型设置</h1><p>阅读和写作默认使用同一个 Codex 模型。</p></div>
-    <button type="button" id="models-refresh">刷新</button>
+    <span class="settings-actions"><button type="button" id="project-skills-open" aria-haspopup="dialog">项目 Skill 库</button>
+    <button type="button" id="models-refresh">刷新</button></span>
   </div>
   <p id="models-loading" role="status">正在读取设置…</p>
   <form id="model-settings-form" hidden>
@@ -154,21 +166,30 @@
 </section>
 <section id="papers" hidden aria-label="论文库">
 <div class="catalog-head"><div class="catalog-filters"><h1>论文库</h1>
-<div class="label">全部论文
-  <div class="intake-actions">
-    <button type="button" data-intake="arxiv" aria-haspopup="dialog">检索 arXiv</button>
-    <button type="button" data-intake="batch" aria-haspopup="dialog">批量导入</button>
-  </div>
-</div>
+<div class="label">检索与导入<div class="intake-actions">
+  <button type="button" data-intake="arxiv" aria-haspopup="dialog">检索 arXiv</button>
+  <button type="button" data-intake="pubmed" aria-haspopup="dialog">检索 PubMed</button>
+  <button type="button" data-intake="batch" aria-haspopup="dialog">批量导入</button>
+</div></div><div class="reference-tools">
+          <button type="button" data-multi-search aria-haspopup="dialog">多库检索</button>
+          <button type="button" data-references aria-haspopup="dialog" title="连接 Zotero 或导出 Obsidian 论文卡片">文献管理</button>
+        </div>
 <div class="toolbar paper-tools">
 <label class="field">检索论文<input id="paper-query" type="search" placeholder="论文名、简称或编号"></label>
-<label class="field">阅读状态<select id="paper-status-filter"></select></label>
+<label class="field">收录状态<select id="paper-availability">
+  <option value="">全部论文</option><option value="mine">已入库</option>
+  <option value="record">仅题录</option><option value="fulltext">本机全文</option>
+  <option value="public">平台推荐</option>
+</select></label>
+<label class="field">个人阅读标记<select id="paper-status-filter"></select></label>
+<label class="field">AI 处理进度<select id="paper-ai-filter" title="仅筛选已导入工作台的本机全文"></select></label>
 <label class="field">文献类型<select id="paper-type"><option value="">全部类型</option>
 <option value="article">期刊论文</option><option value="inproceedings">会议论文</option>
 <option value="preprint">预印本</option><option value="book">书籍</option><option value="misc">其他 / 待核对</option></select></label>
 <label class="field">数据来源<select id="paper-source"><option value="">全部来源</option>
-<option value="arxiv">arXiv</option><option value="openalex">OpenAlex</option>
-<option value="crossref">Crossref</option><option value="openreview">OpenReview</option><option value="local">本地上传</option><option value="other">其他</option></select></label>
+<option value="arxiv">arXiv</option><option value="pubmed">PubMed</option><option value="openalex">OpenAlex</option>
+<option value="crossref">Crossref</option><option value="ieee">IEEE Xplore</option><option value="wos">Web of Science</option><option value="zotero">Zotero</option>
+<option value="openreview">OpenReview</option><option value="local">本地上传</option><option value="other">其他</option></select></label>
 <label class="field">期刊或会议名称<input id="paper-venue" type="search" placeholder="输入名称或简称"></label>
 <div class="paper-years" role="group" aria-label="发表年份">
   <label class="field">起始年<input id="paper-from" type="text" inputmode="numeric" maxlength="4" placeholder="不限"></label>
@@ -176,10 +197,18 @@
 </div>
 <button type="button" id="paper-clear" hidden>清除筛选</button>
 <label><input id="paper-classic" type="checkbox"> 只看经典</label></div>
-<div class="catalog-count"><p id="paper-count" role="status"></p><button id="paper-group" hidden></button></div>
-<p class="catalog-tip">从<a href="#frontier">科研前沿</a>加入待读，或在<a href="#source?mode=original">阅读工作台导入 PDF</a>。</p></div>
+<div class="catalog-count"><p id="paper-count" role="status"></p><button id="paper-group" hidden></button><a class="paper-trash-link" href="#papers?scope=trash">回收站</a></div>
+<p class="catalog-tip">导入全文后可在<a href="#source">阅读工作台</a>选择 AI 处理方式。个人阅读标记由你设置，AI 处理不会改变标记。</p></div>
 <section id="paper-graph" aria-label="论文知识图谱"><div class="pg-loading" role="status">正在整理论文关联…</div></section></div>
-<div id="paper-results"></div></section>
+<p id="catalog-saved" class="catalog-tip" role="status" hidden></p>
+<div id="paper-results"></div>
+<div id="paper-trash" hidden>
+  <a class="crumb" href="#papers">← 返回论文库</a>
+  <h1>论文回收站</h1>
+  <p class="subtitle">恢复后，题录回到论文库。有本机全文的论文也会回到阅读工作台。个人阅读标记和 AI 处理结果会保留。</p>
+  <p id="trash-status" class="hint" role="status"></p>
+  <ul id="trash-list" aria-label="已删除的论文"></ul>
+</div></section>
 <section id="components" hidden aria-label="组件库"></section>
 <section id="library" hidden><div class="crumb">工作区 <span>/</span> 素材库</div><h1>素材库</h1>
 <div class="toolbar"><label class="search">查找素材<input id="library-query" type="search" placeholder="输入论文名、图号或关键词"></label></div><div id="library-results" aria-live="polite"></div></section>
@@ -237,6 +266,33 @@
  <datalist id="draft-venues"></datalist>
 </section>
 </main>
+<dialog id="multi-dialog" class="intake-dialog" aria-labelledby="multi-title">
+  <div class="actions"><h2 id="multi-title">多库检索</h2><button type="button" id="multi-close" data-close>关闭</button></div>
+  <form id="multi-search">
+    <div class="multi-query">
+      <input type="search" id="multi-query" aria-label="多库检索词" placeholder="关键词、论文标题或 DOI" maxlength="300" required autofocus>
+      <select id="multi-sort" aria-label="多库排序"><option value="relevance">相关性</option><option value="newest">最新发表</option></select>
+      <button type="submit" class="primary">检索</button>
+    </div>
+    <div id="multi-providers" role="group" aria-label="选择数据库">
+      <label><input type="checkbox" name="provider" value="arxiv" checked><small></small>arXiv</label>
+      <label><input type="checkbox" name="provider" value="pubmed" checked><small></small>PubMed</label>
+      <label><input type="checkbox" name="provider" value="crossref" checked><small></small>Crossref</label>
+      <label><input type="checkbox" name="provider" value="ieee" disabled><small>需密钥</small>IEEE Xplore</label>
+      <label><input type="checkbox" name="provider" value="wos" disabled><small>需密钥</small>Web of Science</label>
+    </div>
+  </form>
+  <details class="multi-help">
+    <summary>数据库接入与检索说明</summary>
+    <p>检索词仅发给勾选的来源。arXiv 不可用时会尝试 DataCite 和本地目录。各库分别排序，按 DOI 或 arXiv 编号合并相同记录。点击来源可切换题录，数量为已加载条数和该库报告的总数。</p>
+    <p>请按授权范围使用。IEEE Xplore 仅供单篇查阅，请勿批量存储。Web of Science Starter 提供题录。使用前请在启动研析的环境中配置对应密钥并重启，网页不收集密钥。</p>
+    <p><a href="https://developer.ieee.org/" rel="noopener noreferrer" target="_blank">IEEE Xplore ↗</a>　<code>YANXI_IEEE_API_KEY</code><br>
+      <a href="https://developer.clarivate.com/apis/wos-starter" rel="noopener noreferrer" target="_blank">Web of Science ↗</a>　<code>YANXI_WOS_API_KEY</code></p>
+  </details>
+  <p id="multi-notice" role="status">勾选数据库，按一次「检索」即可查询。论文仅在你选择保存后入库。</p>
+  <div id="multi-facets" role="group" aria-label="按来源查看结果"></div>
+  <div id="multi-reports"></div><div id="multi-results"></div><div id="multi-more"></div>
+</dialog>
 <dialog id="arxiv-dialog" class="intake-dialog" aria-labelledby="arxiv-title">
   <div class="actions"><h2 id="arxiv-title">检索 arXiv</h2><button type="button" data-close>关闭</button></div>
   <form id="arxiv-search">
@@ -249,15 +305,33 @@
     </select>
     <button class="primary" type="submit">检索</button>
   </form>
+  <p class="intake-hint">保存题录只加入论文库。下载全文后进入阅读工作台，等你选择仅摘要、仅翻译或精读。仅用浏览器下载不会入库。</p>
   <p id="arxiv-notice" role="status">可输入关键词、arXiv 编号或论文链接，默认检索最新版本。arXiv 暂不可用时会用同一检索词查询 DataCite。</p>
   <div id="arxiv-results"></div>
   <div id="arxiv-pages" hidden>
     <button type="button" id="arxiv-prev">上一页</button><span></span><button type="button" id="arxiv-next">下一页</button>
   </div>
 </dialog>
+<dialog id="pubmed-dialog" class="intake-dialog" aria-labelledby="pubmed-title">
+  <div class="actions"><h2 id="pubmed-title">检索 PubMed</h2><button type="button" data-close>关闭</button></div>
+  <form id="pubmed-search">
+    <input id="pubmed-query" type="search" aria-label="PubMed 检索词" placeholder="关键词、PMID 或 PubMed 链接" maxlength="300" required autofocus>
+    <select id="pubmed-sort" aria-label="排序方式">
+      <option value="relevance">相关性</option><option value="newest">最新发表</option>
+    </select>
+    <button class="primary" type="submit">检索</button>
+  </form>
+  <p class="intake-hint">提交后将向 NCBI 查询。题录只加入论文库，导入 PDF 后可在阅读工作台阅读。摘要可能受版权保护。
+    <a href="https://www.ncbi.nlm.nih.gov/home/about/policies/" target="_blank" rel="noopener noreferrer">NCBI 免责声明与版权说明 ↗</a></p>
+  <p id="pubmed-notice" role="status">可按英文关键词或 PMID 查询。离线时尝试匹配本机已保存的 PubMed 题录。</p>
+  <div id="pubmed-results"></div>
+  <div id="pubmed-pages" hidden>
+    <button type="button" id="pubmed-prev">上一页</button><span></span><button type="button" id="pubmed-next">下一页</button>
+  </div>
+</dialog>
 <dialog id="batch-dialog" class="intake-dialog" aria-labelledby="batch-title">
   <div class="actions"><h2 id="batch-title">批量导入本地论文</h2><button type="button" data-close>关闭</button></div>
-  <p class="intake-hint">可多选 PDF，或扫描文件夹及子文件夹。每篇最多 50 MiB。仅保存到本机，不自动生成精读。重复文件会跳过，版本冲突时保留库中原件。</p>
+  <p class="intake-hint">可多选 PDF，或扫描文件夹及子文件夹。每篇最多 50 MiB。全文保存在本机，加入论文库和阅读工作台，可逐篇选择处理方式。重复文件跳过，只在回收站中的同一文件会恢复。版本冲突时保留原件。</p>
   <div class="batch-controls">
     <input id="batch-files" type="file" multiple accept=".pdf,application/pdf" hidden>
     <input id="batch-folder" type="file" multiple webkitdirectory hidden>
@@ -269,6 +343,16 @@
   <p id="batch-notice" role="status">选择后可预览文件清单。</p>
   <progress id="batch-progress" aria-label="批量导入进度" hidden></progress>
   <ol id="batch-list"></ol>
+</dialog>
+<dialog id="paper-delete-dialog" aria-labelledby="paper-delete-title" aria-describedby="paper-delete-name paper-delete-hint">
+  <h2 id="paper-delete-title">将这篇论文移入回收站？</h2>
+  <p id="paper-delete-name"></p>
+  <p class="subtitle" id="paper-delete-hint">论文将从论文库移除。如有本机全文，阅读工作台也会同步移除。已保存的素材与引用不受影响，可在论文库的回收站恢复。</p>
+  <p role="alert"></p>
+  <div class="dialog-footer">
+    <button type="button" autofocus id="paper-delete-cancel">取消</button>
+    <button type="button" class="primary" id="paper-delete-confirm">移入回收站</button>
+  </div>
 </dialog>
 <dialog id="draft-dialog" aria-labelledby="draft-dialog-title"><div class="actions"><h2 id="draft-dialog-title"></h2><form method="dialog"><button>关闭</button></form></div>
    <div id="draft-dialog-body"></div><p id="draft-dialog-error" role="alert"></p>
@@ -292,5 +376,6 @@
   }, true);
 </script>
 <script type="module" src="/profile.js"></script><script type="module" src="/library.js"></script><script type="module" src="/writer.js"></script>
-<script type="module" src="/workspace.js"></script><script type="module" src="/deadlines.js"></script>
+<script type="module" src="/workspace.js?v=marks1"></script><script type="module" src="/deadlines.js"></script>
+<script type="module" src="/project-skills.js"></script>
 </body></html>

@@ -12,7 +12,9 @@ from . import init_catalog as catalog
 
 
 TYPES = {"article", "inproceedings", "preprint", "book", "misc"}
-SOURCES = {"arxiv", "openalex", "openreview", "crossref", "local", "other"}
+REFERENCE_NAMES = {"crossref":"Crossref", "ieee":"IEEE Xplore", "wos":"Web of Science", "zotero":"Zotero"}
+REFERENCE_TYPES = {"article":"期刊论文", "inproceedings":"会议论文", "book":"图书", "preprint":"预印本"}
+SOURCES = set(REFERENCE_NAMES) | {"arxiv", "pubmed", "openalex", "openreview", "local", "other"}
 
 # Use exact venue names. Avoid inferring publication status
 # from a repository ID, an author profile, a DOI, or words in the paper title.
@@ -67,6 +69,16 @@ def _feed_source(paper, record):
 
 
 def classify(venue, paper=None, record=None, *, configured=None):
+    if paper and paper.get("venue") == venue and paper.get("discovery"):
+        provider = REFERENCE_NAMES.get(paper["id"].partition(":")[0])
+        if provider:
+            for kind, label in REFERENCE_TYPES.items():
+                if paper["discovery"].get("reason") == provider + " · " + label:
+                    return kind
+    if paper and paper.get("pubmed") and paper.get("venue") == venue:
+        kind = catalog.PUBMED_TYPES.get(paper["pubmed"].get("reason"))
+        if kind:
+            return kind
     # Keep inferred types tied to the same edition and the same venue.
     if venue and _feed_source(paper, record) and record.get("venue") == venue:
         if record.get("publication_type") in ("article", "inproceedings", "book", "preprint"):
@@ -94,6 +106,14 @@ def _object(raw):
     except (TypeError, ValueError):
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def _authors(raw):
+    try:
+        names = json.loads(raw) if raw else []
+    except (ValueError, TypeError):
+        return []
+    return names if isinstance(names, list) and all(isinstance(s, str) for s in names) else []
 
 
 def _sources(paper, corrections, document, discovery_url, record):
@@ -136,12 +156,14 @@ def enrich(db, papers):
                 for i in range(0, len(ids), 500):
                     batch = ids[i:i+500]
                     marks = ",".join("?" for _ in batch)
-                    rows.update(conn.execute(f"SELECT {key},{field} FROM {table} WHERE {key} IN ({marks})", batch))
+                    for row in conn.execute(f"SELECT {key},{field} FROM {table} WHERE {key} IN ({marks})", batch):
+                        rows[row[0]] = row[1] if len(row) == 2 else row[1:]
             return rows
 
         edits = values("bibliography", "corrections", "source_id")
         documents = values("paper_fulltext", "source")
-        links = values("paper_discovery", "source_url")
+        links = values("paper_discovery", "source_url,reason,authors")
+        works = values("paper_openalex", "authors")
         feed = values("frontier_records", "content")
 
     configured = _profile_venues()
@@ -152,10 +174,22 @@ def enrich(db, papers):
         if venue == "本地上传":
             venue = ""
         record = _object(feed.get(pid))
-        kind = classify(venue, paper, record, configured=configured)
+        url, reason, stored = links.get(pid, (None, None, None))
+        # Reference filters need authors without fetching each paper's full details.
+        pmid_url = catalog.pubmed_url(pid)
+        names = _authors(stored) if not pmid_url or url == pmid_url else []
+        if not names and paper.get("openalex_matches_catalog") is True:
+            names = _authors(works.get(pid))
+        paper["authors"] = corrections.get("authors", names)
+        metadata = paper
+        if url and url == pmid_url:
+            metadata = dict(paper, pubmed={"reason":reason})
+        elif pid.partition(":")[0] in REFERENCE_NAMES:
+            metadata = dict(paper, discovery={"reason":reason})
+        kind = classify(venue, metadata, record, configured=configured)
         if corrections.get("type") in TYPES:
             kind = corrections["type"]  # Even an explicit 'misc' overrides an inferred type.
-        sources = _sources(paper, corrections, _object(documents.get(pid)), links.get(pid), record)
+        sources = _sources(paper, corrections, _object(documents.get(pid)), url, record)
         paper.update(publication_type=kind, publication_venue=venue,
                      publication_year=corrections.get("year", paper.get("year")) or None,
                      source=sources[0], sources=sources)
