@@ -11,7 +11,25 @@ function link(text, href, className) {
 }
 
 function readingRoute(paperId, params = {}) {
-  return "#source?" + new URLSearchParams({paper: paperId, mode: "original", ...params});
+  const current = new URLSearchParams(location.hash.split("?")[1]);
+  const next = new URLSearchParams({paper: paperId, mode: "original", ...params});
+  // Retain the return path while paging, copying, cropping or browsing figures.
+  // A paragraph rectangle belongs to the initial jump, never to a different page.
+  if (current.get("paper") === paperId && current.get("from") === "detail") {
+    next.set("from", "detail");
+    for (const key of ["edition", "resume"]) {
+      if (current.has(key)) next.set(key, current.get(key));
+    }
+  }
+  return "#source?" + next;
+}
+
+function locationBox(params, page) {
+  if (params.get("page") !== String(page) || !/^p\d+-b\d+$/.test(params.get("at") || "")) return;
+  const values = (params.get("rect") || "").split(",").map(Number);
+  if (values.length !== 4 || !values.every(v => Number.isFinite(v) && v >= 0 && v <= 1)) return;
+  const [x, y, right, bottom] = values;
+  if (x < right && y < bottom) return {x, y, right, bottom};
 }
 
 function sectionName(section) {
@@ -78,7 +96,7 @@ function pager(paperId, page, pageCount, display, withJump) {
   return group;
 }
 
-function pageImage(page, section, cropOptions) {
+function pageImage(page, section, cropOptions, box) {
   const figure = el("figure", "full-reader-original");
   if (!cropOptions) figure.dataset.sourceImage = "";
   const anchor = pdfLink("", page.image_url);
@@ -91,7 +109,12 @@ function pageImage(page, section, cropOptions) {
   image.decoding = "async";
   image.src = page.image_url;
   anchor.append(image);
-  if (Number.isFinite(section?.offset) && section.offset >= 0 && section.offset <= 1) {
+  if (box) {
+    const marker = el("span", "full-reader-position");
+    marker.style.inset = [box.y, 1 - box.right, 1 - box.bottom, box.x].map(n => n * 100 + "%").join(" ");
+    marker.setAttribute("aria-hidden", "true");
+    anchor.append(marker);
+  } else if (Number.isFinite(section?.offset) && section.offset >= 0 && section.offset <= 1) {
     const marker = el("span", "full-reader-section-marker");
     marker.style.top = "clamp(0%, " + section.offset * 100 + "%, calc(100% - 22px))";
     marker.setAttribute("aria-hidden", "true");
@@ -171,7 +194,15 @@ export async function mountFullReader(root, catalogPaper, {mountQuestions, api =
   const titleArea = root.querySelector(".reader-title-area");
   const breadcrumb = titleArea.querySelector(".reader-breadcrumb");
   const venue = el("span", "full-reader-venue", catalogPaper.venue || "");
-  breadcrumb.replaceChildren(link("← 我的论文", "#source?mode=original"), venue);
+  const back = link("← 返回论文详情", "#source?" + new URLSearchParams({mode:"reading", paper:paperId}), "full-reader-back");
+  const context = el("div", "full-reader-context");
+  const position = el("span", "full-reader-context-page");
+  position.setAttribute("role", "status");
+  const jumpToMark = button("回到精读标记", "reader-link-button");
+  jumpToMark.hidden = true;
+  context.append(back, position, jumpToMark);
+  root.prepend(context);
+  breadcrumb.replaceChildren(venue);
   heading.textContent = paper.title;
   heading.lang = "en";
   const overview = titleArea.querySelector(".reader-paper-title");
@@ -244,6 +275,13 @@ export async function mountFullReader(root, catalogPaper, {mountQuestions, api =
   let detachPage;
   let currentPage = 1;
   let viewVersion = 0;
+  let originMark;
+  const centerMark = marker => marker.scrollIntoView({block:"center", behavior:"instant"});
+  jumpToMark.onclick = () => {
+    const marker = documentPage.querySelector(".full-reader-position");
+    if (marker) centerMark(marker);
+    else if (originMark) location.hash = "#source?" + originMark;
+  };
   const methods = mountReadingComponents({api, paperId, trigger: methodTrigger, root: componentArea,
     route: params => readingRoute(paperId, params), repeatSource: show,
     openText() {
@@ -283,12 +321,43 @@ export async function mountFullReader(root, catalogPaper, {mountQuestions, api =
   }
 
   function renderPage(params, isCurrent) {
+    const fromDetail = params.get("from") === "detail";
+    const changed = fromDetail && params.has("edition") && params.get("edition") !== manifest.document_id;
+    if (changed) {
+      // Drop a stale bookmark once. All page controls must now use the new PDF.
+      for (const key of ["at", "rect", "page", "section", "resume"]) params.delete(key);
+      params.set("edition", manifest.document_id);
+      history.replaceState(null, "", "#source?" + params);
+    }
     const section = sectionsById.get(params.get("section"));
-    const requested = params.get("page");
+    const scope = params.get("resume");
+    const memoryKey = fromDetail && !changed && /^[0-9a-f]{64}$/.test(scope || "") && "yanxi.pdf.v1." + scope;
+    let requested = changed ? null : params.get("page");
+    if (!requested && !section && memoryKey) {
+      try { requested = localStorage.getItem(memoryKey); } catch { /* Private browsing. */ }
+    }
     const requestedPage = section?.page ?? (/^\d+$/.test(requested || "") ? Number(requested) : 1);
     const boundedPage = Math.min(manifest.page_count, Math.max(1, requestedPage));
     const page = manifest.pages.find(entry => entry.page === boundedPage) || manifest.pages[0];
     currentPage = page.page;
+    if (memoryKey) {
+      try { localStorage.setItem(memoryKey, String(page.page)); } catch { /* Page navigation still works. */ }
+    }
+    const box = !changed && !section && locationBox(params, page.page);
+    if (box) originMark = params.toString();
+    if (!fromDetail || changed) originMark = null;
+    if (!originMark && fromDetail && history.state?.fulltextMark) {
+      const saved = new URLSearchParams(history.state.fulltextMark);
+      if (saved.get("paper") === paperId && saved.get("edition") === manifest.document_id &&
+          saved.get("mode") === "original" && locationBox(saved, Number(saved.get("page")))) {
+        originMark = saved.toString();
+      }
+    }
+    if (originMark && originMark !== history.state?.fulltextMark) {
+      history.replaceState({...history.state, fulltextMark:originMark}, "");
+    }
+    jumpToMark.hidden = !originMark;
+    position.textContent = (changed ? "全文版本已更新 · " : "") + "第 " + currentPage + " / " + manifest.page_count + " 页";
     const crop = params.get("crop") === "1";
     const display = !crop && params.get("display") === "text" ? "text" : "image";
     const target = section?.id ? {section: section.id} : {page: page.page};
@@ -329,7 +398,7 @@ export async function mountFullReader(root, catalogPaper, {mountQuestions, api =
       cropOptions = {api, paperId, toolbar, isCurrent, route: destination => readingRoute(paperId, destination)};
     }
     const copyable = display === "text" ? pageText(page, {methods, documentId: manifest.document_id}) : null;
-    original.append(copyable?.wrapper || pageImage(page, section, cropOptions));
+    original.append(copyable?.wrapper || pageImage(page, section, cropOptions, box));
     const footer = el("div", "full-reader-page-footer");
     footer.append(pager(paperId, page.page, manifest.page_count, display, false));
     detachPage?.();
@@ -351,12 +420,20 @@ export async function mountFullReader(root, catalogPaper, {mountQuestions, api =
       }
     }
 
-    return {title, page, requestedPage, copyable};
+    return {title, page, requestedPage, copyable, marker:original.querySelector(".full-reader-position")};
   }
 
   async function show(params) {
     const version = ++viewVersion;
     const isCurrent = () => viewVersion === version;
+    const fromDetail = params.get("from") === "detail";
+    const catalog = !fromDetail && catalogPaper.status === "unread";
+    back.href = catalog ? "#papers?" + new URLSearchParams({paper:paperId}) :
+      mountQuestions ? "#source?" + new URLSearchParams({mode:"reading", paper:paperId}) : "#source";
+    back.textContent = catalog ? "← 返回论文库" : mountQuestions ? "← 返回论文详情" : "← 阅读工作台";
+    root.classList.toggle("from-detail", fromDetail);
+    position.textContent = "";
+    jumpToMark.hidden = true;
     const gallery = params.has("figures") || params.has("figure");
     documentView.hidden = gallery;
     galleryView.hidden = !gallery;
@@ -375,7 +452,7 @@ export async function mountFullReader(root, catalogPaper, {mountQuestions, api =
       await load();
       if (viewVersion !== version) return;
       documentStatus.replaceChildren();
-      const {title, page, requestedPage, copyable} = renderPage(params, isCurrent);
+      const {title, page, requestedPage, copyable, marker} = renderPage(params, isCurrent);
       recordPaperActivity(paperId, "阅读原文");
       const tool = toolActions.get(params.get("tool"));
       if (tool) {
@@ -386,7 +463,11 @@ export async function mountFullReader(root, catalogPaper, {mountQuestions, api =
       }
       const componentId = params.get("component");
       const focusTarget = params.has("select") ? copyable?.selectionAction || title : title;
-      if (params.has("page") || params.has("section") || componentId) {
+      if (marker) {
+        title.focus({preventScroll:true});
+        centerMark(marker);
+        requestAnimationFrame(() => { if (isCurrent() && marker.isConnected) centerMark(marker); });
+      } else if (params.has("page") || params.has("section") || componentId || fromDetail) {
         focusTarget.focus({preventScroll: true});
         focusTarget.scrollIntoView({block: "start"});
       } else {

@@ -54,19 +54,18 @@ export function mountPaperGraph(root,changeList,scope){
   const path=$(".pg-path"),trace=$(".pg-trace");
   let trail=null;
   const activeCanvas=()=>dialog.open ? full : mini;
-  // Classic papers have a distinct map color but still belong to a personal reading group.
   function belongs(node, key) {
-    if (mode === "group" && (key === "read" || key === "unread")) {
-      return !node.is_public && (node.status === "to_read" ? "unread" : "read") === key;
-    }
-    return node[mode] === key;
+    if (mode === "group") return key === "classic" ? node.is_classic : node.status === key;
+    return node.topic === key;
   }
   function rebuildGroups() {
-    groups = groupPapers(nodes, mode);
-    for (const group of groups) {
-      group.members = mode === "group" ? nodes.filter(n => belongs(n, group.key)) : group.items;
-      if (mode === "group" && group.key === "classic") group.name = "其中经典";
+    groups = groupPapers(nodes,mode);
+    if (mode === "group") {
+      if (scope === "reading") groups = groups.filter(g => g.key !== "unread");
+      groups.push({key:"classic",name:"其中经典",color:"var(--text)",items:[]});
     }
+    for(const group of groups) group.members = group.key === "classic" && mode === "group"
+      ? nodes.filter(n=>n.is_classic) : group.items;
   }
   const groupName=()=>groups.find(g=>g.key===filter)?.name;
   const currentMatches=()=>new Set(nodes.filter(n=>(!visible || visible.has(n.id))&&(!filter||belongs(n,filter))).map(n=>n.id));
@@ -307,7 +306,7 @@ export function mountPaperGraph(root,changeList,scope){
       panel.append(row);
     }
     panel.append(element("p","圆点越大，OpenAlex 被引次数越多。单击可查看最多三条关联，双击展开全部。箭头指向被引用的论文，点线条可核对依据。","pg-muted"),
-      element("p",mode==="group"?"已读包括已略读、已精读和值得再读。经典论文也计入已读或待读，可单独筛选。":"优先使用推荐目录的主题标签，其余根据标题与可用摘要中的关键词归类。","pg-muted"));
+      element("p",mode==="group"?"按个人阅读标记着色，经典论文可单独筛选。":"按论文已有主题标签或标题和摘要中的关键词归类。","pg-muted"));
     if(nodes.some(n=>n.is_public))panel.append(element("p","空心节点是平台推荐，保存题录到论文库后变成实心节点。","pg-muted"));
   }
   function detail(n){
@@ -685,7 +684,7 @@ export function mountPaperGraph(root,changeList,scope){
         if (dialog.open) dialog.close();
         box.hidden = true;
         placeholder.hidden = false;
-        placeholder.textContent = "有本机全文后，这里会显示论文关联。";
+        placeholder.textContent = "从论文库加入论文后，这里会显示关联。";
         filter = selected = null;
         changeList();
         return;
@@ -744,7 +743,6 @@ export function mountPaperGraph(root,changeList,scope){
       const n=byId.get(paper.id);
       if(!n)return;
       n.status=paper.status;
-      n.group=n.is_classic?"classic":paper.status==="to_read"?"unread":"read";
       rebuildGroups();
       if(filter && !belongs(n,filter)) {
         if(selected===n.id)selected=center=edge=null;

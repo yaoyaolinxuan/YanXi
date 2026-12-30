@@ -1,4 +1,21 @@
 /* Article heading, bibliographic margin, and the four existing paper tools. */
+.full-reader-context {
+  position: sticky; top: 0; z-index: 4; background: var(--bg); border-bottom: 1px solid var(--rule);
+  display: flex; align-items: center; gap: 4px 18px; flex-wrap: wrap; min-height: 46px;
+  padding-block: 5px; font-size: 15px;
+}
+.full-reader-back { font-weight: 600; text-underline-offset: 4px; }
+.full-reader-context-page { color: var(--muted); font-variant-numeric: tabular-nums; margin-left: auto; }
+.full-reader.from-detail .reader-breadcrumb .paper-access-actions > :not([download]) { display: none; }
+.full-reader-position {
+  position: absolute; pointer-events: none; outline: 2px solid var(--accent); border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.full-reader .full-reader-page-heading, .full-reader .full-reader-component { scroll-margin-top: 62px; }
+@media(max-width:540px) {
+  .full-reader-context { gap: 3px 10px; font-size: 14px; }
+  .full-reader .full-reader-page-heading, .full-reader .full-reader-component { scroll-margin-top: 94px; }
+}
 .full-reader .reader-title-area {
   max-width: var(--frame);
   margin-inline: auto;
@@ -273,7 +290,7 @@
 }
 @media (min-width: 1051px) {
   .full-reader-document:has(.full-reader-contents) { grid-template-columns: minmax(155px, .31fr) minmax(0, 1fr); }
-  .full-reader-contents { position: sticky; top: 16px; }
+  .full-reader-contents { position: sticky; top: 60px; }
   [data-lines="on"] .full-reader-contents { border-right: 1px solid var(--rule); padding-right: 14px; }
 }
 @media (max-width: 980px) {

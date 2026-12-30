@@ -279,10 +279,11 @@ def _page(db, query, page, sort, *, cached_only=False):
     personal = discovery.personal_ids(db, result["items"], match_title=False)
     trash = discovery.personal_ids(db, result["items"], match_title=False, trashed=True)
     with closing(init_catalog._connect(db)) as conn:
+        states = dict(conn.execute("SELECT id,status FROM papers"))
         for item in result["items"]:
             pid = personal.get(item["id"])
             plan = _enrichment(conn, item) if pid and pid.startswith("local:") else None
-            item.update(personal_id=pid, in_trash=not pid and item["id"] in trash, has_fulltext=bool(pid and paper_store.has_fulltext(db, pid)),
+            item.update(personal_id=pid, status=states.get(pid), in_trash=not pid and item["id"] in trash, has_fulltext=bool(pid and paper_store.has_fulltext(db, pid)),
                         can_enrich=bool(plan and plan[0] == pid))
     return dict(result, page=page)
 

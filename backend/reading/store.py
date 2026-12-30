@@ -20,13 +20,13 @@ ROOT = Path(os.environ.get("READING_DEMO_ROOT", _DEFAULT_ROOT)).resolve()
 if ROOT == PROJECT and _DEFAULT_ROOT != PROJECT:
     raise RuntimeError("独立阅读服务的数据目录不能指向团队仓库根目录。")
 team = None
-Status = Literal["to_read", "skimmed", "deep_read", "reread"]
+Status = Literal["unread", "to_read", "skimmed", "deep_read"]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS papers (
     id TEXT PRIMARY KEY NOT NULL, short_name TEXT, title TEXT NOT NULL, year INTEGER,
     venue TEXT, arxiv_id TEXT, doi TEXT,
-    status TEXT NOT NULL DEFAULT 'to_read' CHECK (status IN ('to_read','skimmed','deep_read','reread')),
+    status TEXT NOT NULL DEFAULT 'to_read' CHECK (status IN ('unread','to_read','skimmed','deep_read')),
     is_classic INTEGER NOT NULL DEFAULT 0, openreview_forum TEXT
 );
 CREATE TABLE IF NOT EXISTS blocks (
@@ -94,6 +94,24 @@ def paper_folder(paper_id):
 def init_db():
     with _connection() as db:
         db.executescript(SCHEMA)
+        db.execute("BEGIN IMMEDIATE")
+        schema = db.execute("SELECT sql FROM sqlite_master WHERE name='papers'").fetchone()[0]
+        fields = {row["name"] for row in db.execute("PRAGMA table_info(papers)")}
+        if team:
+            # Never create a second source of truth. Drop only the obsolete
+            # cache field, retaining papers as FK targets for reader artifacts.
+            if "status" in fields:
+                db.execute("ALTER TABLE papers DROP COLUMN status")
+        elif "status" not in fields:
+            raise RuntimeError("此缓存属于联合工作台，请通过统一入口启动。")
+        elif "reread" in schema.lower():
+            db.execute("""ALTER TABLE papers ADD COLUMN next_status TEXT NOT NULL DEFAULT 'to_read'
+                          CHECK (next_status IN ('unread','to_read','skimmed','deep_read'))""")
+            db.execute("UPDATE papers SET next_status=status WHERE status!='reread'")
+            db.execute("ALTER TABLE papers DROP COLUMN status")
+            db.execute("ALTER TABLE papers RENAME COLUMN next_status TO status")
+        if db.execute("PRAGMA foreign_key_check").fetchone():
+            raise sqlite3.IntegrityError("阅读缓存关联记录异常，已取消阅读状态升级。")
 
 
 def qa_cache_filename():
@@ -117,7 +135,7 @@ def _record(row):
 
 def _upsert(db, table, fields, record):
     # 列名取自契约白名单；缺省的列保留原值。状态只在首次建档时取初值。
-    columns = [field for field in fields if field in record]
+    columns = [field for field in fields if field in record and not (team and table == "papers" and field == "status")]
     values = [_json(record[k]) if k in JSON_FIELDS else record[k] for k in columns]
     updates = [f"{k}=excluded.{k}" for k in columns if k not in {"id", "status"}]
     db.execute(
@@ -311,7 +329,8 @@ def import_seed(csv_path=None):
                 "id": row["paper_id"], "short_name": row["short_name"], "title": row["title"],
                 "venue": row["venue"], "year": int(year[0]) if year else None,
                 "arxiv_id": row["arxiv_id"] or None, "openreview_forum": row["openreview_id"] or None,
-                "status": row["status"], "is_classic": row["is_classic"].lower() == "true",
+                "status": "to_read" if row["status"] == "reread" else row["status"],
+                "is_classic": row["is_classic"].lower() == "true",
             }
             if not paper["openreview_forum"]:
                 del paper["openreview_forum"]  # 保留自动匹配的论坛编号。

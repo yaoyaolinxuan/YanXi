@@ -154,6 +154,61 @@ class PaperStoreTest(unittest.TestCase):
             paper, = catalog.list_papers(self.db, query=pid)
             self.assertFalse(paper["is_trashed"])
 
+    def test_distinct_download_destinations_reuse_bytes_and_preserve_manual_change(self):
+        original = example_pdf()
+        started, release = Event(), Event()
+
+        def download(url):
+            started.set()
+            if not release.wait(8):
+                raise TimeoutError("stalled fixture")
+            return original, url, "paper.pdf"
+
+        with patch.object(paper_store, "_download_pdf", side_effect=download) as fetch:
+            first = paper_store.enqueue_fetch(self.db, PREPRINT, destination="library")
+            try:
+                self.assertTrue(started.wait(4))
+                second = paper_store.enqueue_fetch(self.db, PREPRINT, destination="reading")
+                self.assertNotEqual(first["id"], second["id"])
+                catalog.set_paper_status(self.db, PREPRINT, "deep_read")
+                catalog.set_paper_status(self.db, PREPRINT, "unread")
+            finally:
+                release.set()
+            self.assertEqual(self.wait(first)["result"]["status"], "unread")
+            cached = self.wait(second)["result"]
+            self.assertEqual(cached["status"], "unread")
+            self.assertTrue(cached["cached"])
+            self.assertEqual(self.wait(paper_store.enqueue_fetch(self.db, PREPRINT, destination="reading"))
+                             ["result"]["status"], "to_read")
+            self.assertEqual(fetch.call_count, 1)
+
+    def test_upload_enqueued_before_deletion_does_not_restore_paper(self):
+        data = example_pdf(stamp="arXiv:2411.12345v1 [cs.LG]")
+        render = paper_store.render_pdf
+
+        def interrupt(*args, **kwargs):
+            manifest = render(*args, **kwargs)
+            catalog.set_trashed(self.db, PREPRINT, True)
+            return manifest
+
+        with patch.object(paper_store, "render_pdf", side_effect=interrupt):
+            task = self.wait(paper_store.enqueue_import(self.db, data, filename="test.pdf",
+                                                       destination="reading", batch=True))
+        self.assertEqual(task["status"], "failed")
+        self.assertIn("回收站", task["error"])
+        self.assertTrue(catalog.get_paper(self.db, PREPRINT)["is_trashed"])
+        self.assertFalse(paper_store.has_fulltext(self.db, PREPRINT))
+
+    def test_failed_fetch_preserves_unread_and_retry_joins_only_after_success(self):
+        error = catalog.CatalogProblem(502, "unavailable", "暂时无法下载")
+        with patch.object(paper_store, "_download_pdf", side_effect=error):
+            task = self.wait(paper_store.enqueue_fetch(self.db, PREPRINT, destination="reading"))
+        self.assertEqual(task["status"], "failed")
+        self.assertEqual(catalog.get_paper(self.db, PREPRINT)["status"], "unread")
+        with patch.object(paper_store, "_download_pdf", return_value=(example_pdf(), "local", "test.pdf")):
+            retry = self.wait(paper_store.enqueue_fetch(self.db, PREPRINT, destination="reading"))
+        self.assertEqual(retry["result"]["status"], "to_read")
+
     def test_stale_download_does_not_queue_fetch_or_revive_trashed_paper(self):
         catalog.set_trashed(self.db, PREPRINT, True)
         with patch.object(jobs, "enqueue") as enqueue, self.assertRaises(catalog.CatalogProblem) as blocked:

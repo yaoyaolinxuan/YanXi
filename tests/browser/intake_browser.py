@@ -6,7 +6,7 @@ import tempfile
 from unittest.mock import patch
 
 from reading_browser import local_workbench
-from writer_cdp import browser, wait
+from writer_cdp import browser
 from tests.library.test_arxiv_search import atom, ID
 from tests.library.test_paper_store import example_pdf
 from backend.library import arxiv_search, discovery, init_catalog, paper_pdf, paper_store, server
@@ -24,12 +24,17 @@ def capture(tab, name):
 
 def check(tab, base, root, db):
     count = len(init_catalog.list_papers(db))
+    assert count == 0
     tab.cmd("Page.navigate", url=base + "/#source")
-    tab.when("document.querySelector('#reading-modes:not([hidden]) [data-intake]')")
+    tab.when("document.querySelector('#desk-head:not([hidden]) #from-library')")
     tab.eval("window.q=s=>document.querySelector(s); window.qa=s=>[...document.querySelectorAll(s)]")
-    tab.when("q('#deep-reader iframe')?.contentDocument?.querySelector('#paper-list .empty')")
+    tab.when("q('#deep-reader iframe')?.contentDocument?.querySelector('#view-papers span')?.textContent==='0'")
     capture(tab, 'reading')
-    tab.click("#reading-modes [data-intake=batch]")
+    assert not tab.eval("q('#source [data-intake],#source [data-references],#source [data-multi-search]')")
+    tab.click("nav a", "论文库")
+    tab.click("#papers [data-intake=batch]")
+    assert tab.eval("q('#batch-destination').value==='library'")
+    tab.eval("q('#batch-destination').value='reading'")
     directory = root / "sources"
     directory.mkdir()
     body = example_pdf(stamp="arXiv:1502.99992v2 [cs.LG]")
@@ -43,8 +48,8 @@ def check(tab, base, root, db):
     tab.when("q('#batch-notice').textContent.includes('已完成')")
     assert tab.eval("qa('#batch-list li').map(e=>e.dataset.status)") == ["imported","duplicate","failed","conflict"]
     assert len(init_catalog.list_papers(db)) == count + 1
-    assert tab.eval("q('#batch-dialog').open && qa('#batch-list li:first-child a').map(a=>a.innerText)") == [
-        "阅读原文", "选择处理方式"]
+    assert sum(p["status"] == "to_read" for p in init_catalog.list_papers(db)) == 1
+    assert tab.eval("q('#batch-dialog').open && qa('#batch-list li:first-child a').map(a=>a.innerText)") == ["阅读原文", "选择处理方式"]
     capture(tab, "batch")
     # Selecting a folder must find a PDF inside a nested directory and ignore other files.
     folder = root / "collection"
@@ -53,55 +58,73 @@ def check(tab, base, root, db):
     (folder / "nested" / "note.PDF").write_bytes(example_pdf())
     tab.attach("#batch-folder", folder)
     tab.when("q('#batch-notice').textContent.includes('已忽略 1')")
+    tab.eval("q('#batch-destination').value='library'")
     tab.click("#batch-start")
     tab.when("q('#batch-notice').textContent.includes('已完成')")
+    assert len(init_catalog.list_papers(db)) == count + 2
+    assert sum(p["status"] == "to_read" for p in init_catalog.list_papers(db)) == 1
+    assert tab.eval("qa('#batch-list li:first-child a').map(a=>a.innerText)") == ["阅读原文", "查看题录"]
     tab.click("#batch-dialog [data-close]")
-    tab.when("q('#deep-reader iframe').contentDocument.querySelectorAll('#paper-list .paper-row').length===2")
+    tab.click("nav a", "阅读工作台")
+    tab.when("q('#deep-reader iframe')?.contentDocument?.querySelectorAll('#paper-list .paper-row').length===1")
 
-    tab.click("#reading-modes [data-intake=arxiv]")
+    tab.click("nav a", "论文库")
+    tab.click("#papers [data-intake=arxiv]")
     tab.eval("q('#arxiv-query').value='photons';q('#arxiv-search').requestSubmit()")
     tab.when("qa('#arxiv-results article').length===3")
     assert tab.eval("qa('#arxiv-results article:first-child button').map(b=>b.textContent)") == [
-        "下载全文到工作台", "保存题录到论文库", "仅下载 PDF 到浏览器"]
+        "下载到论文库", "下载并加入工作台", "保存题录到论文库"]
     tab.click("#arxiv-results article:nth-child(2) button", "补全题录")
     tab.when("q('#arxiv-results article:nth-child(2)').textContent.includes('已补全')")
     assert len(init_catalog.list_papers(db)) == count + 2
-    tab.click("#arxiv-results article:first-child button", "仅下载 PDF 到浏览器")
-    pdf = root / "downloads" / (ID + ".pdf")
-    wait(lambda: pdf.is_file())
-    assert pdf.read_bytes().startswith(b"%PDF")
-    assert len(init_catalog.list_papers(db)) == count + 2
-    tab.click("#arxiv-results article:first-child button", "下载全文到工作台")
-    # An explicit download closes search and offers processing without starting a model.
-    tab.when("""!q('#arxiv-dialog').open && q('#deep-reader iframe')?.contentDocument
-                 ?.querySelectorAll('#prepare-actions:not([hidden]) [data-prepare]:not([hidden]):enabled').length === 3""")
+    tab.click("#arxiv-results article:first-child button", "下载并加入工作台")
+    tab.when("!q('#arxiv-dialog').open && q('#deep-reader iframe')?.contentDocument?.querySelector('#prepare-reading:not([hidden]):enabled')")
     assert tab.eval("new URLSearchParams(location.hash.split('?')[1]).get('paper')") == "arxiv:" + ID
-    assert paper_store.has_fulltext(db, "arxiv:" + ID)
+    assert init_catalog.get_paper(db, "arxiv:" + ID)["status"] == "to_read"
+    tab.click("nav a", "论文库")
+    tab.click("#papers [data-intake=arxiv]")
+    tab.when("q('#arxiv-results article')?.textContent.includes('选择处理方式')")
     assert len(init_catalog.list_papers(db)) == count + 3
-    tab.click("#reading-modes [data-intake=arxiv]")
-    tab.when("q('#arxiv-dialog').open && q('#arxiv-results article:first-child .intake-options')?.innerText.includes('选择处理方式')")
     tab.click("#arxiv-results article:nth-child(3) button", "保存题录到论文库")
-    tab.when("q('#arxiv-results article:nth-child(3) .intake-options').textContent.includes('已加入论文库')")
+    tab.when("q('#arxiv-results article:nth-child(3) .intake-options')?.textContent.includes('已加入论文库')")
     assert tab.eval("qa('#arxiv-results article:nth-child(3) button').map(b=>b.textContent)") == [
-        "下载全文到工作台", "仅下载 PDF 到浏览器"]
+        "下载到论文库", "下载并加入工作台", "加入阅读工作台"]
     assert not paper_store.has_fulltext(db, "arxiv:1502.99993")
+    assert init_catalog.get_paper(db, "arxiv:1502.99993")["status"] == "unread"
+    tab.click("#arxiv-results article:nth-child(3) button", "下载到论文库")
+    tab.when("q('#arxiv-results article:nth-child(3) .intake-options')?.textContent.includes('阅读原文')")
+    assert paper_store.has_fulltext(db, "arxiv:1502.99993")
+    assert init_catalog.get_paper(db, "arxiv:1502.99993")["status"] == "unread"
+    tab.click("#arxiv-results article:nth-child(3) button", "加入阅读工作台")
+    tab.when("q('#arxiv-results article:nth-child(3) .intake-options')?.textContent.includes('已在阅读工作台')")
+    assert init_catalog.get_paper(db, "arxiv:1502.99993")["status"] == "to_read"
+    assert not list((root / "downloads").iterdir())
     assert len(init_catalog.list_papers(db)) == count + 4
     capture(tab, "arxiv")
-    tab.click("#arxiv-results article:first-child a", "阅读原文")
+    tab.click("#arxiv-results article a", "阅读原文")
     tab.when("q('#paper-reader:not([hidden]) .full-reader-page-heading')")
+    tab.click("nav a", "论文库")
+    tab.when(f"qa('#paper-results .catalog-row').length==={count+4} && q('#paper-graph .pg-keys button')")
+    assert not tab.eval("!!q('#paper-results .public-paper')")
+    tab.click("#papers [data-intake=batch]")
+    assert tab.eval("q('#batch-destination').value==='library'")
+    tab.click("#batch-dialog [data-close]")
     for venue, number in [("Nature", "1502.99994"), ("ICML", "1502.99995")]:
         init_catalog.upsert_paper(db, dict(arxiv_id=number, title="A study in " + venue, short_name=venue,
                                            year=2015, venue=venue))
+    # Reenter the catalog to fetch the two records added outside the browser.
+    tab.click('header nav a[href="#overview"]')
+    tab.when("q('#overview:not([hidden]) [data-count=papers]')?.textContent==='6'")
     tab.click('header nav a[href="#papers"]')
     tab.when("qa('#paper-results .catalog-row').length===6")
     assert tab.eval("q('#paper-from').getBoundingClientRect().y === q('#paper-to').getBoundingClientRect().y")
     capture(tab, "library")
-    # Two uploads plus one downloaded PDF have full text. Three other records do not.
+    # Two uploads and two downloads have full text. Two records have only metadata.
     tab.eval("q('#paper-availability').value='record';q('#paper-availability').dispatchEvent(new Event('change'))")
-    tab.when("""qa('#paper-results .paper-availability').length === 3 &&
+    tab.when("""qa('#paper-results .paper-availability').length === 2 &&
               qa('#paper-results .paper-availability').every(n => n.innerText.includes('仅题录'))""")
     tab.eval("q('#paper-ai-filter').value='pending';q('#paper-ai-filter').dispatchEvent(new Event('change'))")
-    tab.when("""q('#paper-availability').value === 'fulltext' && qa('#paper-results .paper-availability').length === 3 &&
+    tab.when("""q('#paper-availability').value === 'fulltext' && qa('#paper-results .paper-availability').length === 4 &&
               qa('#paper-results .paper-availability').every(n => n.innerText.includes('AI 未处理'))""")
     tab.click("#paper-clear")
     tab.when("qa('#paper-results .catalog-row').length === 6 && !q('#paper-availability').value && !q('#paper-ai-filter').value")
@@ -131,10 +154,10 @@ def main():
         root = Path(temp)
         db = root / 'test.sqlite3'
         (root / "default.json").write_text("{}", encoding="utf-8")
-        sample = example_pdf(stamp="arXiv:" + ID + "v1 [cs.LG]")
         def download(url):
-            assert url == 'https://arxiv.org/pdf/' + ID
-            return sample, url, None
+            aid = url.rsplit("/", 1)[1]
+            assert aid in (ID, "1502.99993")
+            return example_pdf(stamp="arXiv:" + aid + "v1 [cs.LG]"), url, None
         with (patch.object(profile, "CONFIG", root),
               patch.object(init_catalog, "SEED_CSV", root / "papers.csv"),
               patch.object(init_catalog, "load_cache", return_value={}),

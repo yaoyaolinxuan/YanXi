@@ -5,8 +5,10 @@ export function matchesPaper(paper, query) {
   if (!query) return true;
   const compact = folded(query);
   if (compact.length >= 4 && [paper.title, paper.short_name].some(s => s && folded(s).includes(compact))) return true;
+  const authors = paper.authors || paper.discovery?.authors || paper.openalex?.authors;
   return [paper.id, paper.short_name, paper.title, paper.venue, paper.doi,
-    paper.arxiv_id && "arxiv:" + paper.arxiv_id].some(s => s?.toLowerCase().includes(query));
+    Array.isArray(authors) ? authors.join(" ") : authors,
+    paper.arxiv_id && "arxiv:" + paper.arxiv_id].some(s => s?.toLowerCase().includes(query.toLowerCase()));
 }
 
 export function paperUrl(id,hasFulltext) {
@@ -28,7 +30,9 @@ export function addButton(item,origin="catalog") {
     try {
       const paper=await api("/api/library/recommendations",{id:item.id,origin});
       item.personal_id=paper.id;
+      item.status=paper.status;
       btn.textContent="查看题录";
+      if(paper.status==="unread")note.textContent="已保存到论文库，标为未读。";
       window.dispatchEvent(new CustomEvent("paper-added",{detail:{item,paper}}));
     }catch(error){note.textContent=error.message;}
     finally{btn.disabled=false;}

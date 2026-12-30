@@ -38,7 +38,12 @@ function metaList(entries) {
 export function mountComponents(root) {
   root.innerHTML = `
     <h1>组件库</h1>
-    <p class="component-guide">在<a href="#papers">论文库</a>点击「阅读原文」，再选「提取方法组件」，核对原文后即可保存。</p>
+    <p class="component-guide">精读完成后自动提取方法组件。已有精读可批量补提取，保留已存组件。也可在<a href="#papers">论文库</a>打开原文，手动摘选。</p>
+    <section class="component-jobs" hidden>
+      <div class="actions"><button type="button" data-batch disabled>批量补提取</button>
+        <span class="component-caption" role="status" data-progress></span></div>
+      <details><summary>查看逐篇进度</summary><div data-jobs></div></details>
+    </section>
     <div class="component-layout">
       <div class="component-catalog">
         <div class="component-filters" role="search" aria-label="筛选组件">
@@ -298,7 +303,66 @@ export function mountComponents(root) {
     }
   }
 
+  const panel = find(".component-jobs");
+  const batch = find("[data-batch]");
+  const progress = find("[data-progress]");
+  const jobs = find("[data-jobs]");
+  const endpoint = "/api/reading/component-jobs";
+  let timer, revision = 0, previous;
+  async function updateJobs(ids) {
+    clearTimeout(timer);
+    const version = ++revision;
+    batch.disabled = true;
+    panel.querySelectorAll("[data-jobs] button").forEach(b => b.disabled = true);
+    try {
+      if (ids) await request(endpoint, {paper_ids: ids});
+      const rows = await request(endpoint);
+      if (version !== revision) return;
+      panel.hidden = false;
+      const pending = rows.filter(r => ["pending", "failed"].includes(r.status));
+      const active = rows.filter(r => ["queued", "running"].includes(r.status));
+      const done = rows.filter(r => r.status === "done");
+      const failed = rows.filter(r => r.status === "failed");
+      progress.textContent = rows.length
+        ? `AI 精读已生成 ${rows.length} 篇 · 已提取 ${done.length} · 排队或提取中 ${active.length} · 失败 ${failed.length}`
+        : "暂无可提取的精读论文";
+      batch.textContent = `批量补提取（${pending.length} 篇）`;
+      batch.disabled = !pending.length;
+      batch.onclick = () => updateJobs(pending.map(r => r.id));
+      panel.querySelector("details").hidden = !rows.length;
+      jobs.replaceChildren();
+      for (const row of rows) {
+        const line = element("div", undefined, "component-job");
+        const label = {queued:"排队中", running:"提取中", done:"已完成", pending:"待补提取", failed:"失败"}[row.status];
+        const title = element("a", row.title);
+        title.href = "#source?" + new URLSearchParams({paper:row.id, mode:"reading"});
+        line.append(title, element("span", label + (row.status === "done" ? " · 新增 " + row.added + " 个" : "") + " · 共 " + row.count + " 个", "component-caption"));
+        if (pending.includes(row)) {
+          const retry = element("button", row.status === "failed" ? "重试" : "补提取");
+          retry.onclick = () => updateJobs([row.id]);
+          line.append(retry);
+        }
+        if (row.error) line.append(element("small", row.error));
+        jobs.append(line);
+      }
+      const total = rows.reduce((n,r) => n + r.count, 0);
+      if (previous !== undefined && previous !== total && location.hash.startsWith("#components")) void refresh();
+      previous = total;
+      if (active.length) timer = setTimeout(() => {
+        if (!root.hidden && location.hash.startsWith("#components")) void updateJobs();
+      }, 3000);
+    } catch (error) {
+      if (version !== revision) return;
+      panel.hidden = false;
+      progress.textContent = "组件任务状态读取失败，请刷新后重试。";
+      batch.textContent = "刷新进度";
+      batch.disabled = false;
+      batch.onclick = () => updateJobs();
+    }
+  }
+
   async function openCatalog() {
+    void updateJobs();
     const saved = new URLSearchParams(location.hash.split("?")[1]).get("saved");
     const ids = saved ? [saved] : incomingIds;
     incomingIds = [];

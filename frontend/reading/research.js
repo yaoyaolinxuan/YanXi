@@ -90,7 +90,7 @@ export function researchBar() {
 
 // Keep independently opened workbench tabs up to date without reloading a PDF or a draft.
 export const readingChanges = typeof BroadcastChannel === "function" ? new BroadcastChannel("yanxi-reading-changes") : null;
-export const readingStates = {to_read:"待读", skimmed:"已略读", deep_read:"已精读", reread:"值得再读"};
+export const readingStates = {unread:"未读", to_read:"待读", skimmed:"略读", deep_read:"精读"};
 // AI output reflects the current PDF. A reader's personal mark never enters this calculation.
 export const aiProgressLabels = {
   pending: "AI 未处理", running: "AI 处理中", summary: "AI 已有摘要", translate: "AI 正文已翻译",

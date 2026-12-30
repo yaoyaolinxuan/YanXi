@@ -14,7 +14,7 @@ from .materials import Problem
 FOLDER = Path("YanXi", "paper_cards")
 _TYPES = {"article":"article-journal", "inproceedings":"paper-conference", "preprint":"article",
           "book":"book", "misc":"document"}
-_STATUS = {"to_read":"待读", "skimmed":"已略读", "deep_read":"已精读", "reread":"值得再读"}
+_STATUS = {"unread":"未读", "to_read":"待读", "skimmed":"略读", "deep_read":"精读"}
 
 
 def _paper(db, pid):

@@ -25,5 +25,5 @@ def test_empty_catalog_and_doi_record(tmp_path, monkeypatch):
         assert client.get(f"/data/papers/{directory.name}/paper.pdf").content == b"%PDF-test"
         path = "/api/reading/papers/" + quote(pid, safe="")
         assert client.get(path).json()["paper"]["id"] == pid
-        assert client.post(path + "/status", json={"status":"reread"}).is_success
-        assert client.get(path).json()["paper"]["status"] == "reread"
+        assert client.post(path + "/status", json={"status":"skimmed"}).is_success
+        assert client.get(path).json()["paper"]["status"] == "skimmed"

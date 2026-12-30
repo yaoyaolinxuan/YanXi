@@ -8,15 +8,17 @@
   <script src="/api/profile.js"></script>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23433422'/%3E%3Cpath d='M5 7Q11 6 15 9V25Q11 22 5 23ZM27 7Q21 6 17 9V25Q21 22 27 23Z' fill='%23f4ecd8'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./theme.css">
-  <link rel="stylesheet" href="./reading.css?v=reader7">
-  <link rel="stylesheet" href="./minimap.css?v=reader2">
+  <link rel="stylesheet" href="./reading.css?v=reader10">
+  <link rel="stylesheet" href="./minimap.css?v=reader10">
   <link rel="stylesheet" href="./research.css">
-  <script src="./minimap.js?v=reader2" defer></script>
-  <script src="./position.js" defer></script>
+  <script src="./minimap.js?v=reader10" defer></script>
+  <script src="./position.js?v=reader10" defer></script>
   <script src="./layout.js" defer></script>
   <script src="./review-original.js" defer></script>
+  <script src="./translation-view.js" defer></script>
   <script src="./review.js" defer></script>
-  <script src="./reading.js?v=reader7" defer></script>
+  <script src="./component-progress.js" defer></script>
+  <script src="./reading.js?v=reader10" defer></script>
 </head>
 <body>
   <header class="masthead">
@@ -24,7 +26,7 @@
       <a class="brand" href="./"><span class="book" aria-hidden="true"></span>阅读工作台</a>
       <div class="nav-actions">
         <a href="./" id="library-link">论文列表</a>
-        <button id="upload" class="primary" type="button">上传论文</button>
+        <button id="upload" class="primary" type="button" hidden>上传论文</button>
         <input id="pdf-file" type="file" accept="application/pdf,.pdf" hidden>
       </div>
     </nav>
@@ -37,10 +39,26 @@
         <nav class="library-views" aria-label="筛选论文">
           <a id="view-papers" href="./">已导入正文 <span></span></a>
           <a id="view-reviews" href="?reviews=1">有审稿 <span></span></a>
-          <a id="view-trash" href="/#papers?scope=trash" target="_top" hidden>回收站</a>
         </nav>
       </div>
-      <p id="library-hint" hidden>这里只显示已有本机全文的论文。仅保存的题录可在<a href="/#papers?availability=record" target="_top">论文库</a>查看。</p>
+      <div id="desk-filters" hidden>
+        <input type="search" id="desk-query" placeholder="搜索工作台内的论文" aria-label="搜索工作台内的论文">
+        <select id="desk-status" aria-label="筛选阅读状态或审稿"><option value="">全部状态</option>
+          <option value="to_read">待读</option><option value="skimmed">略读</option><option value="deep_read">精读</option>
+          <option value="reviews">有审稿</option></select>
+        <span id="desk-matches" role="status"></span>
+      </div>
+      <div id="desk-selection" role="group" aria-label="批量管理所选论文" hidden>
+        <label><input type="checkbox" id="desk-all"> 全选当前结果</label>
+        <span id="desk-picked" role="status"></span><button type="button" id="desk-clear">清空选择</button>
+        <select id="desk-operation" aria-label="批量操作">
+          <option value="">批量操作</option><option value="to_read">标为待读</option>
+          <option value="skimmed">标为略读</option><option value="deep_read">标为精读</option>
+          <option value="unread">移回论文库</option><option value="trash">直接删除（移入回收站）</option>
+        </select>
+        <button type="button" id="desk-apply" class="primary" disabled>应用</button>
+        <span id="desk-feedback" role="status"></span>
+      </div>
       <p id="library-summary" role="status" hidden></p>
       <div id="paper-list"></div>
     </section>
@@ -55,14 +73,31 @@
               <div id="statuses" role="group" aria-labelledby="mark-label"></div>
             </div>
             <span id="ai-progress" class="ai-progress" role="status" aria-label="AI 处理进度" hidden></span>
+            <span id="component-task" hidden>
+              <span id="component-progress" class="component-progress" role="status" aria-label="方法组件提取进度"></span>
+              <button id="component-retry" type="button" hidden>重试提取</button>
+            </span>
             <span id="saved-fulltext" hidden>
               全文已保存到本机
-              <a id="read-original" class="paper-original-link" target="_top">阅读原文</a>
+              <a id="read-original" class="paper-original-link" target="_top"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1Zm0 0v14"/></svg>阅读全文</a>
             </span>
+            <button type="button" id="review-supplement" class="primary" hidden>补充全文</button>
+            <a id="review-choices" hidden>选择处理方式</a>
+            <details id="reading-tools" hidden>
+              <summary>更多工具</summary>
+              <div>
+                <a data-tool="methods" target="_top">提取方法组件</a>
+                <a data-tool="figures" target="_top">套用此图版式</a>
+                <a data-tool="outline" target="_top">用这个结构开篇</a>
+                <a data-tool="paper_outline" target="_top">按全文结构建提纲</a>
+              </div>
+            </details>
             <button id="delete-paper" class="paper-delete" type="button" hidden>删除</button>
           </div>
+          <p id="missing-fulltext" hidden>待补全文，可先查看公开审稿或<a id="record-link" target="_top">论文题录</a>。补齐 PDF 后即可阅读、翻译和提问。</p>
           <p id="paper-trashed" role="status" hidden>这篇论文已移入回收站，可前往<a href="/#papers?scope=trash" target="_top">论文库的回收站</a>恢复。</p>
         </header>
+        <p id="component-error" role="status" hidden></p>
         <div id="job-progress" hidden>
           <label for="progress-bar" id="progress-label" role="status"></label>
           <progress id="progress-bar"></progress>
@@ -76,6 +111,7 @@
           <progress id="reading-meter" aria-label="阅读位置"></progress>
           <button id="reading-start" type="button">回到开头</button>
           <button id="layout-reset" type="button" hidden>重置分栏</button>
+          <a id="reading-open-page" target="_top" hidden>阅读全文</a>
         </div>
         <div class="reading-layout">
           <nav id="paper-toc" class="toc panel" aria-label="论文目录">
@@ -88,12 +124,13 @@
           <div class="manuscript" tabindex="-1">
             <section class="panel summary" hidden>
               <h2>整体摘要</h2>
+              <div id="translation-scope" hidden></div>
               <div id="prepare-actions" role="group" aria-label="选择处理方式" hidden>
                 <button id="prepare-summary" data-prepare="summary" type="button" hidden
                   title="直接根据原文生成摘要，不翻译、不整理审稿">仅摘要</button>
-                <button id="prepare-translate" data-prepare="translate" type="button" hidden
+                <button id="prepare-translate" data-prepare="translate" type="button" aria-describedby="translation-scope" hidden
                   title="翻译正文并保留已有摘要，结论后可按节补译">仅翻译</button>
-                <button id="prepare-reading" data-prepare="full" class="primary" type="button" hidden
+                <button id="prepare-reading" data-prepare="full" class="primary" type="button" aria-describedby="translation-scope" hidden
                   title="复用已有结果，补齐正文翻译、摘要并匹配审稿意见">精读</button>
               </div>
               <div id="summary"></div>
@@ -151,13 +188,14 @@
     </div>
   </main>
   <dialog id="delete-paper-dialog" aria-labelledby="delete-paper-heading" aria-describedby="delete-paper-name delete-paper-help">
-    <h2 id="delete-paper-heading">将这篇论文移入回收站？</h2>
+    <h2 id="delete-paper-heading">如何移除这篇论文？</h2>
     <p id="delete-paper-name"></p>
-    <p id="delete-paper-help">论文将从阅读工作台和论文库中移除，已收藏的素材和引用会保留。可在「论文库 → 回收站」恢复。</p>
+    <p id="delete-paper-help">移回论文库会标为未读，保留全文、AI 结果和阅读位置。直接删除会同时从两处移除，可在回收站恢复。</p>
     <p id="delete-paper-error" role="alert" hidden></p>
     <footer>
       <button id="delete-paper-cancel" type="button" autofocus>取消</button>
-      <button id="delete-paper-confirm" class="primary" type="button">移入回收站</button>
+      <button id="move-paper-back" type="button">移回论文库</button>
+      <button id="delete-paper-confirm" class="primary" type="button">直接删除</button>
     </footer>
   </dialog>
   <dialog id="original-dialog" aria-labelledby="original-title">

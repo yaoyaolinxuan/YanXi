@@ -194,7 +194,7 @@ def test_confirmed_doi_and_pmid_save_idempotency(context):
     assert "Offline example" in catalog.get_paper(db,PID)["pubmed"]["abstract"]
     assert not paper_store.has_fulltext(db,PID)
     row = get(db)["items"][0]
-    assert row["personal_id"] == PID and not row["has_fulltext"]
+    assert row["personal_id"] == PID and not row["has_fulltext"] and row["status"] == "unread"
     papers_all = publication.enrich(db,discovery.list_all(db))
     found = publication.filter_papers(papers_all,dict(source="pubmed",publication_type="article",year_from=2023,venue="illustrative"))
     assert [r["id"] for r in found] == [PID]
@@ -222,7 +222,7 @@ def test_existing_doi_preserves_user_edits_and_same_title_is_not_an_id(context):
     discovery.add_paper(db,dict(id=pid,arxiv_id=pid[6:],title="Forecasting daily demand",
                          year=2025,venue="arXiv",doi="https://doi.org/10.1234/ALPHA.2",
                          abstract="preserve this",authors=["Existing author"]),match_title=False)
-    catalog.set_paper_status(db,pid,"reread")
+    catalog.set_paper_status(db,pid,"skimmed")
     before = catalog.get_paper(db,pid)
     request.side_effect = [hits(PMID,"19"),papers(article(),article("19",doi="10.5555/different"))]
     a,b = get(db)["items"]

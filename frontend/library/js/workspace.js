@@ -1,6 +1,6 @@
+import {mountMembership, setMark, updatePapers} from "./paper-membership.js";
 import {openReferences} from "./reference-manager.js";
 import {bibliographyButton} from "./bibliography.js";
-import {localFetch} from "./local-api.js";
 import {api, element, safeLink, workspaceRoute} from "./library.js";
 import {mountOverview} from "./overview.js?v=timeline1";
 import {attachMaterialCollector, collectButton, screenshotLink} from "./reader.js";
@@ -21,11 +21,11 @@ mountModelSettings();
 const home = $("#reading-home");
 const readerRoot = $("#paper-reader");
 const deepReader = $("#deep-reader");
-const modeBar = $("#reading-modes");
-const readingTools = $("#reading-tools");
+const deskHead = $("#desk-head");
+const deskSelect = $("#desk-bulk");
 const readingConnected = api("/api/reading/health").then(data => data.connected === true).catch(() => false);
 let sourceVersion = 0;
-const readingHome = mountReadingHome(home, statusControl, fulltextSaved);
+const readingHome = mountReadingHome(home, statusControl, fulltextSaved, readingConnected);
 const registered = $("#registered-block");
 registered.classList.add("paper-reader");
 const overview = mountOverview($("#overview"), states);
@@ -63,8 +63,7 @@ function restoreFilters(params) {
     if (field.tagName === "SELECT" && !Array.from(field.options).some(option => option.value === value)) continue;
     field.value = value;
   }
-  if (!availability.value && params.get("scope") === "mine") availability.value = "mine";
-  if (["record","public"].includes(availability.value)) aiFilter.value = "";
+  if (availability.value === "record") aiFilter.value = "";
   classicFilter.checked = params.get("is_classic") === "true";
 }
 const hasFilters = () => availability.value || aiFilter.value || classicFilter.checked || Object.values(catalogFields).some(input => input.value.trim());
@@ -80,7 +79,7 @@ let progressTimer;
 let catalogPapers = [];
 let catalogError = "";
 const frontier = mountFrontier($("#frontier"));
-const graph = mountPaperGraph($("#paper-graph"), renderPaperList, "all");
+const graph = mountPaperGraph($("#paper-graph"), renderPaperList, "mine");
 const catalogOrder = paperSorter($("#paper-results"));
 $("#papers .catalog-count").append(catalogOrder.controls);
 $("#paper-group").onclick = graph.reset;
@@ -92,30 +91,19 @@ function sourceLink(params) {
   return query ? "#source?" + query : "#source";
 }
 
-function setReadingMode(params, pid) {
+function readingMode(params, pid) {
+  // Keep graph bookmarks, page references and material tools addressable.
+  // Bare links to the retired second list now use the same workspace.
+  if (!pid) return ["focus","groupBy","expand"].some(key=>params.has(key)) ? "original" : "reading";
   const originalKeys = ["page", "block", "section", "view", "figures", "figure", "component", "collect", "tool"];
-  const mode = params.get("mode") || (originalKeys.some(key => params.has(key)) ? "original" : "reading");
-  const paper = pid ? {paper: pid} : {};
-  for (const link of modeBar.querySelectorAll("[data-mode]")) {
-    const target = link.dataset.mode;
-    link.href = sourceLink({...paper, mode: target});
-    if (target === mode) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-  }
-  readingTools.hidden = mode !== "reading" || !pid;
-  for (const link of readingTools.querySelectorAll("[data-tool]")) {
-    const tool = link.dataset.tool;
-    const destination = tool === "figures" ? {figures: "1"} : {tool};
-    link.href = sourceLink({...paper, mode: "original", ...destination});
-  }
-  return mode;
+  return params.get("mode") || (originalKeys.some(key => params.has(key)) ? "original" : "reading");
 }
 
 function showDeepReader(pid, params) {
   const url = new URL("/reading/", location.origin);
   url.searchParams.set("embed", "1");
   // 旧版内嵌文档没有显式缓存策略，外层刷新仍可能复用它。
-  url.searchParams.set("v", "reader7");
+  url.searchParams.set("v", "reader10");
   if (pid) url.searchParams.set("paper", pid);
   if (params.get("reviews") === "1") url.searchParams.set("reviews", "1");
   if (params.get("ask") === "1") url.searchParams.set("ask", "1");
@@ -133,6 +121,7 @@ function showDeepReader(pid, params) {
     !params.has("page") && !params.has("ask") && !params.has("reviews") &&
     ((deepReader.hidden && !anchor) || (showChoices && !previous.searchParams.has("reviews")));
   if (active && (returning || active.dataset.location === url.href)) {
+    if (deepReader.hidden) window.scrollTo(0, 0);
     deepReader.hidden = false;
     active.contentWindow.postMessage({type:"reading-visible", showChoices}, location.origin);
   } else {
@@ -150,8 +139,16 @@ window.addEventListener("message", event => {
   const frame = deepReader.querySelector("iframe");
   if (!frame || event.origin !== location.origin || event.source !== frame.contentWindow || deepReader.hidden) return;
   const data = event.data;
-  if (data?.type === "reading-imported" && typeof data.paper === "string" && data.paper) {
-    fulltextSaved(data.paper, !document.querySelector("dialog[open]"));
+  if (data?.type === "reading-select" && !deskHead.hidden) {
+    showDeskSelection(data.active === true);
+    return;
+  }
+  if (data?.type === "reading-batch" && !deskHead.hidden) {
+    void applyDeskSelection(frame, data);
+    return;
+  }
+  if (data?.type === "reading-supplement" && typeof data.paper === "string") {
+    openSupplement(data.paper);
     return;
   }
   if (data?.type === "paper-trash-changed" && typeof data.paper === "string") {
@@ -227,21 +224,23 @@ function statusControl(paper, changed) {
   select.dataset.forPaper = paper.id;
   select.append(...stateOptions());
   select.value = paper.status;
+  select.disabled = Boolean(paper.is_trashed);
   const message = element("span");
   message.setAttribute("role","status");
   select.onchange = async () => {
     const previous = paper.status;
     select.disabled = true;
     try {
-      const response = await localFetch(paperURL(paper.id)+"/status", {method:"PATCH",
-        headers:{"Content-Type":"application/json"},body:JSON.stringify({status:select.value})});
-      const data = await response.json();
-      if (!response.ok) throw Error(data.error?.message || "无法更新个人阅读标记。");
+      const data = await setMark(paper.id, select.value);
       paper.status = data.status;
       message.textContent = "已保存";
-      recordPaperActivity(paper.id, "修改阅读标记");
       readingChanges?.postMessage({paper:paper.id, mark:data.status});
-      if (changed) changed();
+      if (registered.contains(select)) {
+        // Keep the focused select, its acknowledgement and any open evidence in place.
+        registered.querySelector(".paper-access")?.replaceWith(
+          paperAccess(paper, readingConnected, {record:true, onSaved:fulltextSaved}));
+      } else if (changed) changed();
+      else refreshMark({paper:paper.id,mark:data.status});
     } catch (error) {select.value = previous; message.textContent = error.message;}
     finally {select.disabled = false;}
   };
@@ -254,6 +253,7 @@ function statusControl(paper, changed) {
 const trashChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("yanxi-paper-trash") : null;
 const deleteDialog = $("#paper-delete-dialog");
 const confirmDelete = $("#paper-delete-confirm");
+const moveBack = $("#paper-move-back");
 const cancelDelete = $("#paper-delete-cancel");
 cancelDelete.onclick = () => deleteDialog.close();
 deleteDialog.oncancel = event => { if (confirmDelete.disabled) event.preventDefault(); };
@@ -274,18 +274,35 @@ function paperAction(paper) {
     const alert = deleteDialog.querySelector("[role=alert]");
     alert.textContent = "";
     $("#paper-delete-name").textContent = paper.title;
+    const fromDesk = Boolean(button.closest("#source")) && paper.status !== "unread";
+    moveBack.hidden = !fromDesk;
+    $("#paper-delete-title").textContent = fromDesk ? "如何移除这篇论文？" : "将这篇论文移入回收站？";
+    $("#paper-delete-hint").textContent = fromDesk
+      ? "移回论文库会标为未读，保留全文、AI 结果和阅读位置。直接删除会同时从两处移除，可在回收站恢复。"
+      : "论文将从论文库和工作台同时移除。已保存的素材与引用不受影响，可在回收站恢复。";
+    confirmDelete.textContent = fromDesk ? "直接删除" : "移入回收站";
+    moveBack.onclick = async () => {
+      if (moveBack.disabled) return;
+      moveBack.disabled = confirmDelete.disabled = cancelDelete.disabled = true;
+      try {
+        await setMark(paper.id,"unread");
+        deleteDialog.close();
+        batchChanged([{paper:paper.id, mark:"unread"}], "desk");
+      } catch (error) { alert.textContent = error.message; }
+      finally { moveBack.disabled = confirmDelete.disabled = cancelDelete.disabled = false; }
+    };
     confirmDelete.onclick = async () => {
       if (confirmDelete.disabled) return;
-      confirmDelete.disabled = cancelDelete.disabled = true;
+      moveBack.disabled = confirmDelete.disabled = cancelDelete.disabled = true;
       try {
         await api(paperURL(paper.id) + "/trash", {}, AbortSignal.timeout(15000));
         deleteDialog.close();
         if (button.isConnected && (readerRoot.contains(button) || registered.contains(button))) {
-          location.hash = registered.contains(button) ? "#papers" : "#source?mode=original";
+          location.hash = registered.contains(button) ? "#papers" : "#source";
         }
         trashChanged({paper:paper.id, is_trashed:true});
       } catch (error) { alert.textContent = error.message; }
-      finally { confirmDelete.disabled = cancelDelete.disabled = false; }
+      finally { moveBack.disabled = confirmDelete.disabled = cancelDelete.disabled = false; }
     };
     deleteDialog.showModal();
   };
@@ -318,7 +335,7 @@ async function loadTrash() {
       const row = element("li");
       const info = element("div");
       const date = new Date(paper.trashed_at).toLocaleDateString("zh-CN");
-      info.append(element("p", paper.title), element("p", date + " 删除 · 恢复到" + (paper.has_fulltext ? "论文库和阅读工作台" : "论文库（仅题录）"), "hint"));
+      info.append(element("p", paper.title), element("p", date + " 删除 · 恢复到" + (paper.status === "unread" ? "论文库" : "论文库和阅读工作台"), "hint"));
       const error = element("p");
       error.setAttribute("role", "alert");
       row.append(info, paperAction(paper), error);
@@ -340,7 +357,9 @@ function trashChanged(change, broadcast = true) {
   if (readerEntry?.paper.id === change.paper) readerEntry.paper.is_trashed = change.is_trashed;
   for (const button of document.querySelectorAll(".paper-controls button[data-paper]")) {
     if (button.dataset.paper !== change.paper) continue;
-    const data = {id:change.paper, title:button.dataset.paperTitle, is_trashed:change.is_trashed};
+    const select = button.closest(".paper-controls").querySelector("select");
+    if (select) select.disabled = change.is_trashed;
+    const data = {id:change.paper, title:button.dataset.paperTitle, status:select?.value, is_trashed:change.is_trashed};
     button.replaceWith(paperAction(data));
   }
   if (!$("#papers").hidden) {
@@ -360,7 +379,7 @@ async function refreshPapers() {
   clearTimeout(progressTimer);
   const version = ++listVersion;
   const type = availability.value;
-  const params = new URLSearchParams({scope:!type || type === "public" ? "all" : "mine"});
+  const params = new URLSearchParams({scope:"mine"});
   for (const [key, input] of Object.entries(catalogFields)) {
     if (input.value.trim()) params.set(key, input.value.trim());
   }
@@ -377,7 +396,6 @@ async function refreshPapers() {
     catalogPapers = papers.filter(paper => {
       if (aiFilter.value && (paper.is_public || !paper.has_fulltext ||
           aiProgress(paper.reading_stages, paper.reading_running, paper.reading_failed) !== aiFilter.value)) return false;
-      if (type === "public") return paper.is_public;
       if (type === "record") return !paper.has_fulltext;
       if (type === "fulltext") return paper.has_fulltext;
       return true;
@@ -434,7 +452,11 @@ function renderPaperList() {
         statusControl(paper, () => {
           graph.updateStatus(paper);
           if (stateFilter.value) refreshPapers();
-          else catalogOrder.statusChanged();
+          else {
+            controls.querySelector(".paper-access")?.replaceWith(paperAccess(paper, readingConnected,
+              {title, onSaved:fulltextSaved, track:!aiFilter.value}));
+            catalogOrder.statusChanged();
+          }
         }));
       row.append(summary, controls);
     }
@@ -451,11 +473,11 @@ for (const field of Object.values(catalogFields)) {
   };
 }
 aiFilter.onchange = () => {
-  if (aiFilter.value && ["record","public"].includes(availability.value)) availability.value = "fulltext";
+  if (aiFilter.value && availability.value === "record") availability.value = "fulltext";
   filtersChanged();
 };
 availability.onchange = () => {
-  if (["record","public"].includes(availability.value)) aiFilter.value = "";
+  if (availability.value === "record") aiFilter.value = "";
   $("#catalog-saved").hidden = true;
   filtersChanged();
 };
@@ -500,15 +522,43 @@ function fulltextSaved(id, showChoices = false) {
       const notice = $("#catalog-saved");
       const read = element("a", "阅读原文");
       read.href = paperUrl(id, true);
-      notice.replaceChildren((name ? "《" + name + "》" : "全文") + "已加入阅读工作台。", read);
+      notice.replaceChildren((name ? "《" + name + "》" : "全文") + "已保存到本机。", read);
       notice.hidden = false;
       refreshPapers();
     }
+    else refreshPapers();
     graph.load();
   }
   overview.refresh();
   updateReader([id]);
 }
+// This dialog also serves the embedded reader, without making it load the catalog shell.
+async function openSupplement(id) {
+  const dialog = document.createElement("dialog");
+  dialog.id = "paper-supplement";
+  dialog.setAttribute("aria-label", "补充全文");
+  const close = element("button", "关闭");
+  close.onclick = () => dialog.close();
+  dialog.onclose = () => dialog.remove();
+  const body = element("div","正在核对论文…");
+  dialog.append(close, body);
+  document.body.append(dialog);
+  dialog.showModal();
+  try {
+    const paper = await api(paperURL(id));
+    if (!dialog.open) return;
+    body.replaceChildren(element("h2", paper.title), paperAccess(paper,readingConnected,{
+      onSaved(saved) {
+        dialog.close();
+        fulltextSaved(saved, false);
+      }
+    }));
+    dialog.addEventListener("click", event => {
+      if (event.target.closest("a[href^='#']")) dialog.close();
+    });
+  } catch (error) { body.textContent = error.message; }
+}
+
 async function refreshOriginal(entry) {
   const version = sourceVersion;
   try {
@@ -522,13 +572,15 @@ async function refreshOriginal(entry) {
     // Keep the loaded original available if the new file cannot be checked.
   }
 }
-function updateReader(ids) {
+function updateReader(ids, revealImports = false) {
   if (readerEntry && !readerRoot.hidden && ids.includes(readerEntry.paper.id)) void refreshOriginal(readerEntry);
   const frame = deepReader.querySelector("iframe");
   if (frame) {
     const paper = new URL(frame.dataset.location).searchParams.get("paper");
-    if (!paper) frame.contentWindow.postMessage({type:"reading-library-changed"}, location.origin);
-    else if (ids.includes(paper)) frame.contentWindow.postMessage({type:"reading-fulltext-ready", paper}, location.origin);
+    if (!paper) frame.contentWindow.postMessage({type:"reading-library-changed", revealImports}, location.origin);
+    else if (ids.includes(paper)) {
+      frame.contentWindow.postMessage({type:"reading-fulltext-ready", paper}, location.origin);
+    }
   }
   const [view, query] = workspaceRoute();
   const params = new URLSearchParams(query);
@@ -536,16 +588,16 @@ function updateReader(ids) {
     void showCatalogRecord(params);
   }
 }
-function intakeChanged(ids = []) {
+function intakeChanged(ids = [], revealImports = false) {
   overview.refresh();
   if (!$("#papers").hidden) {
     if ($("#paper-trash").hidden && registered.hidden) loadCatalog();
     else if (!$("#paper-trash").hidden) loadTrash();
   }
   if (!home.closest("[hidden]")) readingHome.refresh();
-  updateReader(ids);
+  updateReader(ids, revealImports);
 }
-readingChanges?.addEventListener("message", ({data}) => {
+function refreshMark(data) {
   if (!data?.paper || !(Object.hasOwn(states, data.mark) || data.ai)) return;
   if (!$("#overview").hidden) {
     if (data.mark) overview.updateStatus({id:data.paper, status:data.mark});
@@ -564,6 +616,8 @@ readingChanges?.addEventListener("message", ({data}) => {
   const entry = readerEntry;
   if (entry?.paper.id !== data.paper || readerRoot.hidden) return;
   if (data.mark) {
+    entry.paper.status = data.mark;
+    readerRoot.querySelector(".paper-access")?.replaceWith(paperAccess(entry.paper, readingConnected));
     const select = readerRoot.querySelector("[data-paper-status] select");
     if (select && !select.disabled) {
       select.value = entry.paper.status = data.mark;
@@ -575,6 +629,58 @@ readingChanges?.addEventListener("message", ({data}) => {
       readerRoot.querySelector(".paper-access")?.replaceWith(paperAccess(fresh, readingConnected));
     }).catch(() => {});
   }
+}
+function batchChanged(updates, mode, notify = true) {
+  if (notify) readingChanges?.postMessage({updates});
+  const [view, query] = workspaceRoute();
+  const id = new URLSearchParams(query).get("paper");
+  const selected = id && updates.find(u => u.paper === id);
+  if (notify && view === "source" && selected && (selected.is_trashed || selected.mark === "unread")) {
+    location.hash = sourceLink({mode:new URLSearchParams(query).get("mode") || "original"});
+  } else if (selected?.is_trashed) trashChanged(selected, false);
+  else if (selected?.mark) refreshMark(selected);
+  else intakeChanged([], notify && mode === "import");
+  if (notify && mode && view === "source") {
+    const message = $("#desk-notice");
+    message.textContent = mode === "import" ? "已加入工作台 "+updates.length+" 篇。" :
+      "已更新 "+updates.length+" 篇论文。";
+    message.hidden = false;
+  }
+}
+const openMembership = mountMembership(batchChanged);
+function showDeskSelection(active) {
+  if (active) $("#desk-notice").hidden = true;
+  deskSelect.textContent = active ? "取消选择" : "选择";
+  deskSelect.setAttribute("aria-pressed", String(active));
+  $("#from-library").hidden = active;
+}
+deskSelect.onclick = () => {
+  if (!home.hidden) return openMembership("desk");
+  deepReader.querySelector("iframe")?.contentWindow.postMessage({type:"reading-select"},location.origin);
+};
+async function applyDeskSelection(frame, {selected, action}) {
+  const post = payload => frame.contentWindow?.postMessage({type:"reading-batch", ...payload},location.origin);
+  if (deskSelect.disabled || !Array.isArray(selected) || !selected.length ||
+      !(action === "trash" || Object.hasOwn(states, action)) ||
+      selected.some(p=>typeof p?.id!=="string" || p.status==="unread" || !Object.hasOwn(states,p.status))) {
+    post({updates:[],failures:["工作台状态已变，请重新选择。"]});
+    return;
+  }
+  deskSelect.disabled = true;
+  try {
+    const {updates, failures} = await updatePapers(selected,action,progress=>post({progress}));
+    post({updates,failures});
+    if (updates.length) batchChanged(updates, "desk");
+  } finally { deskSelect.disabled = false; }
+}
+window.addEventListener("paper-membership-changed", ({detail}) => {
+  readingChanges?.postMessage(detail);
+  refreshMark(detail);
+  updateReader([]);
+});
+readingChanges?.addEventListener("message", ({data}) => {
+  if (Array.isArray(data?.updates)) batchChanged(data.updates, null, false);
+  else refreshMark(data);
 });
 if (fulltextChannel) fulltextChannel.onmessage = ({data}) => {
   if (Array.isArray(data) && data.every(id => typeof id === "string")) intakeChanged(data);
@@ -595,7 +701,7 @@ async function showSource(params) {
   detachRegisteredCollector = undefined;
   // Titles, old bookmarks and external references must never initiate a fetch.
   // Resolve the paper before rendering either reader or its tools.
-  modeBar.hidden = true;
+  deskHead.hidden = true;
   registered.hidden = true;
   if (readerEntry?.paper.id !== pid) dropReader();
   else readerEntry?.reader?.suspend();
@@ -605,22 +711,32 @@ async function showSource(params) {
   try {
     const [connected, paper] = await Promise.all([readingConnected, pid ? api(paperURL(pid)) : null]);
     if (!isCurrent()) return;
-    if (paper && (!paper.has_fulltext || paper.is_trashed || params.get("view") === "record")) {
+    const mode = readingMode(params, pid);
+    const pending = connected && mode === "reading" && paper && !paper.has_fulltext &&
+      (paper.status !== "unread" || params.get("reading_section") === "sec-review");
+    if (paper && ((!paper.has_fulltext && !pending) || paper.is_trashed || params.get("view") === "record")) {
       const destination = new URLSearchParams({paper:pid});
       for (const key of ["block", "section"]) if (params.has(key)) destination.set(key, params.get(key));
       location.replace("#papers?" + destination);
       return;
     }
-    modeBar.hidden = !connected;
-    if (connected && setReadingMode(params, pid) === "reading") {
+    deskHead.hidden = Boolean(pid);
+    if (!pid) {
+      showDeskSelection(false);
+      if (connected && mode === "reading" && params.get("mode") === "original") {
+        params.delete("mode");
+        history.replaceState(history.state, "", sourceLink(params));
+      }
+    }
+    if (connected && mode === "reading") {
       dropReader();
-      document.title = "精读与问答 · 研析";
+      document.title = pid ? "论文详情 · 研析" : "阅读工作台 · 研析";
       showDeepReader(pid, params);
       return;
     }
     deepReader.hidden = true;
     if (!pid) {
-      document.title = "我的论文 · 研析";
+      document.title = "阅读工作台 · 研析";
       home.hidden = false;
       window.scrollTo(0, 0);
       await readingHome.refresh(params);
@@ -672,8 +788,8 @@ async function showCatalogRecord(params, {opened = false} = {}) {
     registered.append(actions);
     if (paper.is_trashed) return;
     if (opened) recordPaperActivity(id, "查看题录");
-    if (!paper.has_fulltext && !paper.arxiv_id && !paper.openreview_forum) {
-      registered.append(element("p", "请导入本地 PDF，完成后即可在阅读工作台阅读。", "hint"));
+    if (!paper.has_fulltext && !paper.can_fetch) {
+      registered.append(element("p", "可上传本地 PDF 补齐全文，现有阅读标记会保留。", "hint"));
     }
     const abstract = paper.pubmed?.abstract || paper.discovery?.abstract || paper.openalex?.abstract;
     if (abstract) registered.append(element("h2", "摘要"), element("p", abstract, "paper-record-abstract"));
@@ -796,8 +912,8 @@ function showEvidence(p, blocks, evidenceId) {
 
 function returnHomeLink() {
   const catalog = registered.parentElement.id === "papers";
-  const link = element("a", catalog ? "← 返回论文库" : "← 我的论文");
-  link.href = catalog ? "#papers" : "#source?mode=original";
+  const link = element("a", catalog ? "← 返回论文库" : "← 返回工作台");
+  link.href = catalog ? "#papers" : "#source";
   return link;
 }
 
@@ -808,6 +924,7 @@ function showSourceError(error) {
 }
 
 function navigateWorkspace() {
+  $("#desk-notice").hidden = true;
   const [view,query] = workspaceRoute();
   ++listVersion;
   $("#catalog-saved").hidden = true;

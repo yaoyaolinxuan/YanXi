@@ -155,6 +155,19 @@ def test_components_enforce_contract(stores, monkeypatch):
     assert result == stores["components"] == output("components.json")
 
 
+def test_method_tags_distinguish_evaluation_and_mechanisms(stores, monkeypatch):
+    rows = [card("Gaussian Error Linear Unit (GELU)", "gelu", ["评价与验证"], ["p1-b1"]),
+            card("Stochastic Regularizer", "mask", ["评价与验证"], ["p1-b1"]),
+            card("GELU robustness evaluation", "test", ["评价与验证"], ["p1-b1"])]
+    model = Mock(return_value={"components": rows})
+    monkeypatch.setattr(components, "call_json", model)
+    result = components.extract(PAPER, BLOCKS)
+    assert [c["tags"] for c in result] == [["激活函数"], ["正则化"], ["评价与验证"]]
+    schema = model.call_args.args[1]["properties"]["components"]["items"]
+    assert schema["properties"]["tags"]["items"]["enum"] == list(components.library_components.tags())
+    assert "激活函数" in model.call_args.args[0] and "正则化" in model.call_args.args[0]
+
+
 @pytest.mark.parametrize("recover", [True, False])
 def test_component_retry_without_partial_write(stores, monkeypatch, recover):
     good = card("资料编码", "coding", ["分析方法"], ["p1-b1"])

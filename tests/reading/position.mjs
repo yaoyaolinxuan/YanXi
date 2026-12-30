@@ -35,11 +35,14 @@ test("a reader position belongs only to the active workspace, paper and PDF edit
   position.track("p2-b1", 2);
   assert.deepEqual(locations, ["p2-b1"]);
   assert.equal(meter.value, 2);
+  assert.equal(position.current.id, "p2-b1");
+  assert.equal(position.current.page, 2);
   assert.equal(cache.size, 1);
   assert.deepEqual(JSON.parse(cache.get("yanxi.reading.v1.scope-a")), {id: "p2-b1", page: 2});
   assert.equal(reader(cache).position.update("scope-a", blocks), "p2-b1");
   assert.equal(position.update("scope-b", blocks), undefined);
   assert.equal(meter.value, 0);
+  assert.equal(position.current, undefined);
   start.onclick();
   assert.deepEqual(jumps, ["p1-b1"]);
   assert.equal(position.update("scope-a", [blocks[0], {id: "p2-b3", page: 2}]), "p2-b3");

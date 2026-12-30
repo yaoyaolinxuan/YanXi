@@ -93,7 +93,39 @@ def repair_page(page_blocks):
     return repaired, deleted
 
 
-def translate_page(page_no, page_blocks, glossary, context, title) -> dict:
+def continuations(blocks):
+    """Adjacent-page sentence pairs. Keep source blocks and their IDs intact."""
+    previous = None
+    for block in blocks:
+        text = block["en"].strip()
+        # Floating captions, figures and author footnotes can sit between two
+        # halves of the same sentence. Headings and displayed equations cannot.
+        if block["kind"] in {"figure", "table"} or re.match(r"^[∗*†‡]\s*[A-Z]", text):
+            continue
+        if block["kind"] != "text" or not text:
+            previous = None
+            continue
+        if previous and block["page"] == previous["page"] + 1:
+            tail = previous["en"].rstrip()
+            open_paren = tail.count("(") > tail.count(")")
+            if (len(tail) >= 12 and re.search(r"[A-Za-z]", tail)
+                    and not re.search(r"[.!?。！？:：][\]）)’”'\" ]*$", tail)
+                    and (re.match(r"^[a-z]", text) or open_paren and ")" in text[:160]
+                         or re.search(r"\b(?:where|with|and|for|of|the|to|in|by|is|are)$", tail))):
+                yield previous, block
+        previous = block
+
+
+def continuation_context(blocks):
+    """Build both directions before the page workers start, even on partial retries."""
+    context = defaultdict(dict)
+    for left, right in continuations(blocks):
+        context[left["id"]]["next"] = right["en"].strip()[:700]
+        context[right["id"]]["previous"] = left["en"].strip()[-700:]
+    return context
+
+
+def translate_page(page_no, page_blocks, glossary, context, title, adjacent=None) -> dict:
     """返回本页结果；每个遗漏的块有一次单独补译机会。"""
     instructions = (PROMPTS / "translate.md").read_text(encoding="utf-8")
 
@@ -108,6 +140,8 @@ def translate_page(page_no, page_blocks, glossary, context, title) -> dict:
             "blocks": [{key: b[key] for key in ("id", "kind", "en")} for b in blocks],
             "image_ids": list(images),
         }
+        if adjacent:
+            payload["continuations"] = {b["id"]: adjacent[b["id"]] for b in blocks if b["id"] in adjacent}
         prompt = instructions + "\n" + json.dumps(payload, ensure_ascii=False)
         response = call_json(prompt, PAGE_SCHEMA, images=list(images.values()))
         expected = {b["id"]: b["kind"] for b in blocks}
@@ -183,6 +217,7 @@ def translate_paper(paper_dir, pages=None, workers=4, force=False) -> list[dict]
 
     title = _paper_title(blocks)
     glossaries = _page_glossaries(by_page, glossary, selected)
+    adjacent = continuation_context(blocks)
     cache_dir = paper_dir / "tr"
     cache_dir.mkdir(exist_ok=True)
 
@@ -194,7 +229,7 @@ def translate_paper(paper_dir, pages=None, workers=4, force=False) -> list[dict]
         if pending:
             previous = by_page.get(page - 1)
             context = previous[-1]["en"] if previous else ""
-            result = translate_page(page, pending, glossaries[page], context, title)
+            result = translate_page(page, pending, glossaries[page], context, title, adjacent)
             cached.update({b["id"]: b for b in result["blocks"]})
             write_json(cache, {"blocks": [cached[b["id"]] for b in by_page[page]]})
         return page, cache

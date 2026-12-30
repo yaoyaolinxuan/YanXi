@@ -46,11 +46,20 @@ def main():
             page(b,base,"#frontier")
             b.when("q('#fr-terms')?.value.includes('oral history') && !q('#startup-error:not([hidden])')")
             capture(b,"frontier")
+            assert not init_catalog.list_papers(db)
             prepare_library(db)
-            pid=init_catalog.list_papers(db)[0]["id"]
-            page(b,base,"#source?mode=original")
-            b.when("q('#reading-home .reading-home__availability')?.innerText.includes('AI 未处理')")
-            b.click("#reading-home .reading-home__card")
+            paper, = init_catalog.list_papers(db)
+            assert paper["status"] == "unread"
+            pid=paper["id"]
+            page(b,base,"#papers")
+            b.click("#paper-results .paper-access button","加入阅读工作台")
+            b.when("q('#paper-results .paper-status select')?.value==='to_read'")
+            assert init_catalog.get_paper(db, pid)["status"] == "to_read"
+            page(b,base,"#source")
+            b.when("q('#deep-reader iframe')?.contentDocument?.querySelector('#paper-list .paper-link')")
+            b.eval("document.querySelector('#deep-reader iframe').contentDocument.querySelector('.paper-link').click()")
+            b.when("q('#deep-reader iframe')?.contentDocument?.querySelector('#saved-fulltext:not([hidden])')")
+            b.eval("document.querySelector('#deep-reader iframe').contentDocument.querySelector('#read-original').click()")
             b.when("q('.full-reader-page-body img')?.naturalWidth")
             b.click("#paper-reader button","收藏本页原文")
             b.when("q('.reader-collection-slot')?.innerText.includes('原文摘录')")

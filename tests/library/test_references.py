@@ -4,11 +4,13 @@ from contextlib import closing
 import json
 from urllib.parse import urlsplit, parse_qs
 
+import pymupdf
 import pytest
 
 from backend.library import (bibliography, init_catalog as catalog, metadata_sources, paper_store,
                              publication, reference_export, references, zotero_local)
 from backend.library.materials import Problem
+from backend.shared import jobs
 
 
 @pytest.fixture
@@ -73,14 +75,14 @@ def test_parallel_save_and_trash_across_sources(db,monkeypatch):
     assert sorted(p["save_status"] for p in papers)==["created","existing","existing","existing"]
     assert len(catalog.list_papers(db))==n+1
     pid, = set(p["id"] for p in papers)
-    catalog.set_paper_status(db,pid,"reread")
+    catalog.set_paper_status(db,pid,"skimmed")
     catalog.set_trashed(db,pid,True)
     for r in rows:
         with pytest.raises(Problem,match="回收站"):
             post(db,"save",token=r["token"])
         assert catalog.get_paper(db,pid)["is_trashed"]
     assert sorted(p["save_status"] for p in concurrent(True))==["existing","existing","existing","restored"]
-    assert catalog.get_paper(db,pid)["status"]=="reread"
+    assert catalog.get_paper(db,pid)["status"]=="skimmed"
     # Do not merge two works solely because their titles match.
     assert create(db,doi="10.1234/other")!=pid
 
@@ -137,6 +139,39 @@ def test_pdf_requires_cached_live_attachment_and_active_paper(db, monkeypatch):
         paper_store.enqueue_import(db,b"%PDF-1.5",filename="x.pdf",paper_id=pid,zotero=True)
     with closing(catalog._connect(db)) as conn:
         assert not conn.execute("SELECT * FROM job_tasks").fetchall()
+
+
+@pytest.mark.parametrize(("destination", "changed_during_fetch", "expected"), [
+    (None, False, "unread"), ("library", False, "unread"),
+    ("reading", False, "to_read"), ("reading", True, "unread"),
+])
+def test_zotero_attachment_preserves_newer_marks(db, monkeypatch, destination, changed_during_fetch, expected):
+    item = preview(db)
+    item.update(zotero_key="ABCDEFGH", id="zotero:ABCDEFGH",
+                attachments=[dict(key="AZ123456", title="a.pdf")])
+    monkeypatch.setattr(zotero_local, "search", lambda *args: dict(items=[dict(item)]))
+    row, = post(db, "zotero-search", q="")["items"]
+    pid = post(db, "save", token=row["token"])["id"]
+    assert catalog.get_paper(db, pid)["status"] == "unread"
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((72, 84), "Local experiment")
+        pdf = doc.tobytes()
+
+    def fetch(*args, **kwargs):
+        if changed_during_fetch:
+            catalog.set_paper_status(db, pid, "skimmed")
+            catalog.set_paper_status(db, pid, "unread")
+        return pdf, "a.pdf"
+
+    monkeypatch.setattr(zotero_local, "fetch_pdf", fetch)
+    monkeypatch.setattr(paper_store, "_start_worker", lambda *args: None)
+    options = {"destination": destination} if destination else {}
+    task = post(db, "zotero-pdf", token=row["token"], attachment="AZ123456", **options)
+    paper_store._drain(db, paper_store.IMPORT)
+    done = jobs.get_task(db, task["id"])
+    assert done["status"] == "succeeded", done["error"]
+    assert done["result"]["status"] == catalog.get_paper(db, pid)["status"] == expected
+    assert paper_store.source_pdf(db, pid).read_bytes() == pdf
 
 
 @pytest.fixture

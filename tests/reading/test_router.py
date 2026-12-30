@@ -53,11 +53,11 @@ def test_seed_list_detail_and_order(client):
 
 
 def test_status_only_changes_on_user_action(client):
-    for status in ("reread", "to_read", "skimmed", "deep_read"):
+    for status in ("unread", "to_read", "skimmed", "deep_read"):
         response = client.post(DETAIL + "/status", json={"status": status})
         assert response.status_code == 200
         assert client.get(DETAIL).json()["paper"]["status"] == status
-    for invalid in ("read", "", None):
+    for invalid in ("reread", "read", "", None):
         assert client.post(DETAIL + "/status", json={"status": invalid}).status_code == 422
     with pytest.raises(ValueError):
         store.set_status(PAPER, "read")
@@ -278,7 +278,7 @@ def test_qa_optional_integration(client, monkeypatch):
 def test_unknown_paper(client):
     path = API + "/papers/arxiv:missing"
     assert client.get(path).status_code == 404
-    assert client.post(path + "/status", json={"status": "reread"}).status_code == 404
+    assert client.post(path + "/status", json={"status": "unread"}).status_code == 404
     assert client.post(path + "/qa", json={"question": "方法？"}).status_code == 404
 
 

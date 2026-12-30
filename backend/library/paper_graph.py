@@ -15,7 +15,7 @@ from datetime import date
 from itertools import combinations
 from pathlib import Path
 
-from . import discovery, publication
+from . import discovery, init_catalog, publication
 from .openalex_cache import API, WORK_URL
 
 
@@ -75,7 +75,7 @@ def _timeline(paper, edit, work):
 
 def _node(paper):
     group = ("public" if paper["is_public"] else "classic" if paper["is_classic"]
-             else "unread" if paper["status"] == "to_read" else "read")
+             else "read" if paper["status"] in init_catalog.READ_STATUSES else "unread")
     keys = ("id", "short_name", "title", "year", "venue", "status", "is_classic", "is_public", "has_fulltext",
             "topic", "topic_reason", "cited_by_count", "reason", "source_url")
     return dict(group=group, timeline=paper["timeline"], **{key: paper[key] for key in keys})
@@ -217,7 +217,7 @@ def build_graph(db, include_public=False, *, reading_only=False):
     # only one of the possible targets has a PDF. Rank similar papers within the view.
     citations = _citations(papers)
     if reading_only:
-        papers = {pid: p for pid, p in papers.items() if p["has_fulltext"] and not p["is_public"]}
+        papers = {pid: p for pid, p in papers.items() if init_catalog.in_workbench(p)}
         citations = [e for e in citations if e["source"] in papers and e["target"] in papers]
     return {"nodes": [_node(paper) for paper in papers.values()],
             "edges": [*citations, *_shared_components(papers, components), *_similarities(papers)]}

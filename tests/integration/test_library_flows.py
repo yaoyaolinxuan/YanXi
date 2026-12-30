@@ -82,21 +82,19 @@ class TeamHandoffTest(unittest.TestCase):
         root = "/api/library/"
         personal = self.call(root + "papers")[1]["papers"]
         all_papers = self.call(root + "papers?scope=all")[1]["papers"]
-        public = [p for p in all_papers if p["is_public"]]
-        self.assertEqual(len(public), 1)
-        self.assertEqual(len(all_papers), len(personal) + len(public))
-        self.assertTrue(all(p["status"] is None and not p["has_fulltext"] for p in public))
+        self.assertFalse(any(p["is_public"] for p in all_papers))
+        self.assertEqual(len(all_papers), len(personal))
         self.assertEqual({p["id"] for p in all_papers},
                          {p["id"] for p in self.call(root + "graph?scope=all")[1]["nodes"]})
         self.assertEqual(self.call(root + "papers")[1]["papers"], personal)
         path = root + "recommendations"
         self.assertEqual(self.call(path, "POST", {"id": "made-up-id"})[0], 404)
-        row = public[0]
+        row = next(p for p in discovery.list_all(self.db) if p["is_public"])
         status, paper = self.call(path, "POST", {"id": row["id"], "title": "not a trusted title"})
-        self.assertEqual((status,paper["title"],paper["status"]), (200,row["title"],"to_read"))
+        self.assertEqual((status,paper["title"],paper["status"]), (200,row["title"],"unread"))
         self.call(path,"POST",{"id":row["id"]})
         self.assertEqual(len(self.call(root + "papers")[1]["papers"]), len(personal)+1)
-        self.assertEqual(len(self.call(root + "papers?scope=all")[1]["papers"]), len(all_papers))
+        self.assertEqual(len(self.call(root + "papers?scope=all")[1]["papers"]), len(all_papers) + 1)
         self.assertFalse(self.call(root+"papers/"+quote(paper["id"],safe=""))[1]["has_fulltext"])
 
     def test_frontier_idea_and_reading_list_have_independent_lifetimes(self):
@@ -111,7 +109,7 @@ class TeamHandoffTest(unittest.TestCase):
         self.assertTrue(lead["signal_url"].startswith("https://"))
         self.assertFalse(lead["saved"])
         current = self.call("/api/library/papers")[1]["papers"]
-        read = {p["id"] for p in current if p["status"]!="to_read"}
+        read = {p["id"] for p in current if p["status"] in ("skimmed", "deep_read")}
         for item in news["items"]:
             for ref in item["matches"]:
                 self.assertIn(ref["id"], read)

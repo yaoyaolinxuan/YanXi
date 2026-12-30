@@ -21,7 +21,7 @@
     "id":"summary", "kind":"模型辅助", "name":"生成带出处的摘要", "use":"论文阅读",
     "input":"已导入全文的论文和可用的阅读模型。",
     "output":"研究问题、方法、主要贡献、研究发现、投入与约束，以及可回到原文核对的出处。",
-    "entry":"在「精读与问答」打开论文，在「整体摘要」中点「仅摘要」。",
+    "entry":"在「阅读工作台」打开论文，在「整体摘要」中点「仅摘要」。",
     "limits":"生成摘要需要将原文交给阅读模型处理。已有摘要时可直接查看，请对照原文核对关键数字。",
     "sources":["frontend/reading/index.html","backend/reading/team.py#prepare","backend/reading/summary.py#summarize"],
     "target":"reading"
@@ -30,7 +30,7 @@
     "id":"sections", "kind":"本地处理", "name":"查看暂未翻译的章节", "use":"论文阅读",
     "input":"已有正文分段的论文。",
     "output":"结论后章节、参考文献或附录的原文范围，以及需要补译的页数。",
-    "entry":"在「精读与问答」打开论文，定位到正文末尾，查看相应章节的「原文范围」提示。",
+    "entry":"在「阅读工作台」打开论文，定位到正文末尾，查看相应章节的「原文范围」提示。",
     "limits":"提示只出现在已识别且仍有内容待译的章节。标题或层级不清时，相关内容可能保留在正文中。",
     "sources":["frontend/reading/reading.js","backend/reading/segment.py#deferred_sections"],
     "target":"reading"
@@ -39,7 +39,7 @@
     "id":"translation", "kind":"模型辅助", "name":"按节补译", "use":"论文阅读",
     "input":"保留了原文的待译章节和可用的阅读模型。",
     "output":"指定章节缺失的译文和处理进度。失败后可重试未完成的部分。",
-    "entry":"在「精读与问答」打开论文，找到待译章节，核对「原文范围」后点该节的翻译按钮。",
+    "entry":"在「阅读工作台」打开论文，找到待译章节，核对「原文范围」后点该节的翻译按钮。",
     "limits":"需等当前论文的处理任务完成后再提交。补译会调用阅读模型，只处理选定范围内缺少译文的内容。",
     "sources":["frontend/reading/reading.js","backend/reading/pipeline.py#start_section","backend/reading/pipeline.py#_translate_pages"],
     "target":"reading"
@@ -48,7 +48,7 @@
     "id":"qa", "kind":"模型辅助", "name":"对照原文问答", "use":"论文阅读",
     "input":"已解析正文的论文、具体问题和可用的阅读模型。",
     "output":"针对当前论文的回答和文中出处。没有可用出处时提示「论文未报告」。",
-    "entry":"在「精读与问答」打开一篇论文，点「论文问答」，输入问题后点「提问」。",
+    "entry":"在「阅读工作台」打开一篇论文，点「论文问答」，输入问题后点「提问」。",
     "limits":"生成新回答会将问题和论文原文交给阅读模型处理。请检查所引段落能否支持回答。",
     "sources":["frontend/reading/index.html","backend/reading/qa.py#answer","backend/reading/qa.py#_answer"],
     "target":"reading"
@@ -57,9 +57,9 @@
     "id":"clip", "kind":"本地处理", "name":"收藏原文摘录", "use":"素材整理",
     "input":"已导入全文的论文和要收藏的页码。",
     "output":"一条带论文来源和页码的原文摘录，可在素材库查找或复制。",
-    "entry":"在「原文与素材」打开论文，翻到目标页，点「收藏本页原文」，核对预览后点「存入素材库」。",
+    "entry":"在「阅读工作台」打开论文，点「阅读全文」，翻到目标页，点「收藏本页原文」，核对预览后点「存入素材库」。",
     "limits":"按页收藏。扫描件可能缺少可复制的文字，引用前请核对原页并注明来源。",
-    "sources":["frontend/library/js/full-reader.js","frontend/library/js/reader.js","backend/library/materials.py#collect"],
+    "sources":["frontend/reading/index.html","frontend/library/js/full-reader.js","frontend/library/js/reader.js","backend/library/materials.py#collect"],
     "target":"original"
   },
   {

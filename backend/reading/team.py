@@ -19,6 +19,7 @@ from . import store
 
 db_path = None
 models = None
+extractions = None
 _original_roots = None
 
 
@@ -48,7 +49,7 @@ def init_team(db):
 
 
 def close_team():
-    global db_path, models, _original_roots
+    global db_path, models, extractions, _original_roots
     if db_path is not None:
         from . import pipeline, summary, translate
         with pipeline._JOB_LOCK:
@@ -57,6 +58,9 @@ def close_team():
             worker.join()
         with pipeline._JOB_LOCK:
             pipeline.JOBS.clear()
+        if extractions:
+            extractions.pool.shutdown(wait=True, cancel_futures=True)
+            extractions = None
         store.ROOT, summary.ROOT, translate.ROOT = _original_roots
         store.team = None
         db_path = _original_roots = None
@@ -70,19 +74,23 @@ def paper(paper_id):
         if exc.status == 404:
             return None
         raise
+    document_id = paper_store.available_documents(db_path, paper_id).get(paper_id)
     return {**{key: value.get(key) for key in store.PAPER_FIELDS},
-            "is_trashed": value["is_trashed"],
-            "has_fulltext": paper_store.has_fulltext(db_path, paper_id)}
+            "is_trashed": value["is_trashed"], "can_fetch": paper_store.can_fetch(value),
+            "has_fulltext": bool(document_id), "document_id": document_id}
 
 
 def papers(*, reading_only=False):
     available = paper_store.available_documents(db_path)
     rows = catalog.list_papers(db_path)
     if reading_only:
-        rows = [p for p in rows if p["id"] in available and not p["is_trashed"]]
-        visible = {p["id"]: available[p["id"]] for p in rows}
+        from .component_jobs import snapshot
+        rows = [p for p in rows if catalog.in_workbench(p)]
+        visible = {p["id"]: available[p["id"]] for p in rows if p["id"] in available}
         counts = {}
         stages, running, failed = catalog_states(visible, block_counts=counts)
+        methods = snapshot(db_path, {pid: visible[pid] for pid, state in stages.items()
+                                     if state["full"]}) if extractions else {}
     else:
         # Legacy lists only need counts. Check versions against the same bulk
         # attachment lookup without opening a separate database per paper.
@@ -96,9 +104,12 @@ def papers(*, reading_only=False):
     for paper in rows:
         pid = paper["id"]
         item = {key: paper[key] for key in fields}
-        item.update(has_fulltext=pid in available, block_count=counts.get(pid, 0))
+        item.update(has_fulltext=pid in available, can_fetch=paper_store.can_fetch(paper),
+                    block_count=counts.get(pid, 0))
         if reading_only:
-            item.update(reading_stages=stages.get(pid, {"summary": False, "translate": False, "full": False}),
+            item.update(authors=paper.get("authors", []), doi=paper.get("doi"),
+                        component_extraction=methods.get(pid),
+                        reading_stages=stages.get(pid, {"summary": False, "translate": False, "full": False}),
                         reading_running=pid in running, reading_failed=pid in failed)
         result.append(item)
     return result
@@ -113,16 +124,19 @@ def review_catalog(cached):
 
 
 def set_status(paper_id, status):
-    if paper(paper_id) is None:
-        return None
-    catalog.set_paper_status(db_path, paper_id, status)
+    try:
+        catalog.set_paper_status(db_path, paper_id, status)
+    except catalog.CatalogProblem as exc:
+        if exc.status == 404:
+            return None
+        raise HTTPException(exc.status, str(exc)) from exc
     return paper(paper_id)
 
 
 def import_pdf(upload):
     data = upload.file.read(paper_store.MAX_PDF_BYTES + 1)
     try:
-        task = paper_store.enqueue_import(db_path, data, filename=upload.filename or "paper.pdf")
+        task = paper_store.enqueue_import(db_path, data, filename=upload.filename or "paper.pdf", destination="reading")
     except catalog.CatalogProblem as exc:
         raise HTTPException(exc.status, str(exc)) from exc
     while task["status"] in ("queued", "running"):

@@ -17,7 +17,7 @@ from starlette.background import BackgroundTask
 import uvicorn
 
 from backend.library import server
-from backend.reading import team
+from backend.reading import team, component_jobs
 from backend.reading.devserver import ReadingStaticFiles, paper_asset
 from backend.reading.router import router as reading_router
 from backend.shared import model_routes
@@ -36,6 +36,7 @@ def create_app(db_path=server.DB, *, public_port=8780):
         team.init_team(db_path)
         team.models = models
         try:
+            team.extractions = component_jobs.ExtractionQueue(db_path)
             # Keep B's existing file, upload and event handlers on a private loopback port.
             with server.bind_server(0, db_path, models=models, reading_states=team.catalog_states,
                                     public_port=public_port) as library:

@@ -174,14 +174,14 @@ export function mountFrontier(root) {
     else if(tab==="研究灵感"){items=ideas;empty="在「与我的研究关联」中收藏灵感，留住启发和来源。";}
     else if(tab==="为你推荐"){
       items=items.filter(x=>x.matches.length).sort((a,b)=>b.matches[0].score-a.matches[0].score);
-      empty="当前没有足够的匹配依据。将感兴趣的论文标记为已读后再来看看。";
+      empty="当前没有足够的匹配依据。在论文库标记「略读」或「精读」后再来看看。";
     } else items=items.filter(x=>x.impact===tab);
     list.replaceChildren(...items.map(row));
     if(!items.length && tab!==tabs[0])list.append(element("p",empty,"empty"));
     const note=element("details");
     note.append(element("summary","选文与推荐依据"),
       element("p","从 OpenAlex 和 Crossref 查找近 90 天的论文。填写关键词后也会检索 arXiv，保留标题或摘要命中任一关键词的结果，并优先显示关注的刊物或会议。“新增”表示相对上期首次出现。切换检索词后重新计数。"),
-      element("p","「为你推荐」在本地比较个人已读论文的标题和摘要，优先展示与精读、值得再读条目相关的研究。研究灵感只供探索。"));
+      element("p","「为你推荐」根据个人阅读标记，在本地比较已标记为「略读」「精读」的论文标题和摘要，优先展示与精读论文相关的研究。研究灵感只供探索。"));
     $(".fr-notes").replaceChildren(note);
   }
 

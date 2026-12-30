@@ -39,6 +39,8 @@
   background: color-mix(in srgb, var(--accent) 23%, transparent);
   outline: 1.5px solid var(--accent); border-radius: 1px;
 }
+.map-page[aria-current] .map-mark { pointer-events: auto; cursor: zoom-in; }
+.map-page[aria-current] .map-mark:hover { outline-width: 2px; background: color-mix(in srgb, var(--accent) 34%, transparent); }
 #map-preview {
   position: absolute; right: calc(100% + 16px); top: 50%; transform: translateY(-50%);
   pointer-events: none; background: var(--paper-surface); border-radius: 3px;

@@ -51,7 +51,7 @@ def _resolve(db, data):
 def _metadata(record):
     return dict(id=record["id"], title=record["title"], short_name=record["title"],
                 year=record.get("year") or 0, venue=record.get("venue") or "", doi=record.get("doi"),
-                is_classic=False, status="to_read", arxiv_id=record.get("arxiv_id"),
+                is_classic=False, status="unread", arxiv_id=record.get("arxiv_id"),
                 openreview_forum=None, openalex_id=None)
 
 
@@ -82,7 +82,9 @@ def _pdf(db, data):
     row = _resolve(db, data)
     original_id = row.get("personal_id")
     key = data.get("attachment")
-    if (set(data) != {"token", "attachment"} or not row.get("zotero_key")
+    destination = data.get("destination", "library")
+    if (set(data) - {"token", "attachment", "destination"} or destination not in ("library", "reading")
+            or not row.get("zotero_key")
             or not any(key == a["key"] for a in row.get("attachments", []))):
         _invalid()
     with closing(catalog._connect(db)) as conn:
@@ -96,8 +98,10 @@ def _pdf(db, data):
         raise Problem(409, "has_fulltext", "论文已有本机全文，已保留原件。")
     if original_id and original_id != pid:
         raise Problem(409, "zotero_changed", "匹配的论文已更改，请重新检索。")
+    intent = paper_store.import_intent(db, destination)
     body, filename = zotero_local.fetch_pdf(row["zotero_key"], key, expected=row)
-    task = paper_store.enqueue_import(db, body, filename=filename, paper_id=pid, zotero=True)
+    task = paper_store.enqueue_import(db, body, filename=filename, paper_id=pid, zotero=True,
+                                      destination=destination, revision=intent["revision"])
     return dict(task, task_id=task["id"])
 
 

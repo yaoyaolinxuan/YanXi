@@ -14,7 +14,7 @@ MODULES = (
     "draft-export", "draft-library", "draft-serialize", "experiment-review", "experiment-comparison",
     "experiments", "figure-editor", "figure-gallery", "formula", "frontier",
     "full-reader", "graph-canvas", "library", "local-api", "material-tools",
-    "model-settings", "multi-search", "overview", "paper-access", "paper-graph", "paper-import", "paper-intake", "paper-map", "profile",
+    "model-settings", "multi-search", "overview", "paper-access", "paper-graph", "paper-import", "paper-intake", "paper-membership", "paper-map", "profile",
     "project-skills", "reference-manager", "reader", "reading-components", "reading-home", "vector-editor", "workspace",
     "writer", "writing-body",
 )

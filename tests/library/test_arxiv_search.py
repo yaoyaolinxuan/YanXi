@@ -121,7 +121,7 @@ class SearchTest(unittest.TestCase):
     def test_reopening_dialog_checks_local_membership_without_an_outbound_query(self):
         self.fetch.return_value = atom(ID)
         self.get(ID)
-        self.save()
+        self.assertEqual(self.save()["status"], "unread")
         self.assertEqual(self.get(ID, cached_only="1")["items"][0]["personal_id"], PID)
         catalog.delete_paper(self.db, PID)
         self.assertIsNone(self.get(ID, cached_only="1")["items"][0]["personal_id"])
@@ -137,7 +137,7 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(missing.exception.code, "expired_result")
         self.assertEqual(catalog.list_papers(self.db), self.before)
         self.assertEqual(self.save()["save_status"], "created")
-        catalog.set_paper_status(self.db, PID, "reread")
+        catalog.set_paper_status(self.db, PID, "skimmed")
         catalog.set_trashed(self.db, PID, True)
         before = catalog.get_paper(self.db, PID)
         for options in ({}, {"restore":False}):
@@ -152,7 +152,7 @@ class SearchTest(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             outcomes = list(pool.map(lambda _: self.save(restore=True), range(2)))
         self.assertCountEqual([p["save_status"] for p in outcomes], ["restored", "existing"])
-        self.assertTrue(all(p["status"] == "reread" and not p["is_trashed"] for p in outcomes))
+        self.assertTrue(all(p["status"] == "skimmed" and not p["is_trashed"] for p in outcomes))
         self.fetch.assert_called_once()
 
     def test_explicit_save_only_uses_own_fresh_cached_metadata(self):
@@ -186,7 +186,7 @@ class SearchTest(unittest.TestCase):
         local_id = "local:" + "a" * 64
         with closing(sqlite3.connect(self.db)) as conn, conn:
             conn.execute("INSERT INTO papers (id,short_name,title,year,venue,arxiv_id,status,is_classic)"
-                         " VALUES (?, 'Edited', ?, 0, '本地上传', ?, 'reread', 0)", (local_id, TITLE, ID + "v4"))
+                         " VALUES (?, 'Edited', ?, 0, '本地上传', ?, 'skimmed', 0)", (local_id, TITLE, ID + "v4"))
         other = "1502.99992"
         self.fetch.return_value = atom(ID, other)
         a, b = self.get("photons")["items"]
@@ -195,7 +195,7 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(self.save(b["id"])["id"], b["id"])
         saved = self.save()
         self.assertEqual((saved["id"], saved["short_name"], saved["status"]),
-                         (local_id, "Edited", "reread"))
+                         (local_id, "Edited", "skimmed"))
         self.assertEqual(len(catalog.list_papers(self.db)), len(self.before) + 2)
 
     def test_direct_id_fallback_to_local_or_verified_datacite(self):
@@ -330,7 +330,7 @@ class SearchTest(unittest.TestCase):
         corrections = json.dumps({"authors": ["Edited"], "year": 2018, "title": "Manually edited"})
         with closing(sqlite3.connect(self.db)) as conn, conn:
             conn.execute("INSERT INTO papers(id,short_name,title,year,venue,arxiv_id,status,is_classic)"
-                         " VALUES (?, 'upload', 'upload', 0, '本地上传', ?, 'reread', 1)", (pid, ID))
+                         " VALUES (?, 'upload', 'upload', 0, '本地上传', ?, 'skimmed', 1)", (pid, ID))
             conn.execute("INSERT INTO bibliography VALUES (?, 'key', ?, 7)", (pid, corrections))
             conn.execute("INSERT INTO paper_discovery(paper_id,abstract) VALUES (?, 'Original abstract')", (pid,))
         self.fetch.return_value = atom(ID)
@@ -351,7 +351,7 @@ class SearchTest(unittest.TestCase):
         self.fetch.return_value = atom(ID, "1706.03762")
         with closing(sqlite3.connect(self.db)) as conn, conn:
             conn.execute("INSERT INTO papers(id,short_name,title,year,venue,arxiv_id,status,is_classic)"
-                         " VALUES (?, 'pdf', ?, 0, '本地上传', ?, 'reread', 0)", (pid, TITLE, ID))
+                         " VALUES (?, 'pdf', ?, 0, '本地上传', ?, 'skimmed', 0)", (pid, TITLE, ID))
         item, other = self.get("photons")["items"]
         self.assertTrue(item["can_enrich"])
         self.assertFalse(other["can_enrich"])

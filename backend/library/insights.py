@@ -83,7 +83,7 @@ def _rank(items, papers, personal):
             results.append(dict(id=p["id"], name=p["short_name"] or p["title"], title=p["title"],
                                 topic=p["topic"], status=p["status"], terms=common[:3] or top,
                                 proof=proof, score=round(score,4)))
-        results.sort(key=lambda x: (-x["score"]*(1.22 if x["status"] in ("deep_read","reread") else 1), x["id"]))
+        results.sort(key=lambda x: (-x["score"]*(1.22 if x["status"] == "deep_read" else 1), x["id"]))
         yield results[:3]
 
 
@@ -105,7 +105,7 @@ def _ideas(db):
 def annotate(db, items):
     personal = discovery.personal_ids(db, items)
     catalog = _personal_catalog(db)
-    papers = [p for p in catalog.values() if p["status"] != "to_read"]
+    papers = [p for p in catalog.values() if p["status"] in init_catalog.READ_STATUSES]
     saved = {p["id"] for p in _ideas(db)}
     return [dict(item, personal_id=personal.get(item["id"]), matches=matches, saved=item["id"] in saved,
                  has_fulltext=catalog.get(personal.get(item["id"]), {}).get("has_fulltext", False),

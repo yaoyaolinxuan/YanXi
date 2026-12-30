@@ -32,6 +32,19 @@ def item(block_id, zh="译文"):
     return {"id": block_id, "zh": zh, "notes": []}
 
 
+def test_continuation_boundaries():
+    left = block(1, 8, "text", "Here we evaluate the effectiveness of")
+    right = block(2, 2, "text", "the network on sparse data.")
+    for floating in ("figure", "table"):
+        rows = [left, block(1, 9, "text", "∗Work done at University."),
+                block(2, 1, floating, "A caption."), right]
+        assert list(translate.continuations(rows)) == [(left, right)]
+    for separator in ("title", "equation"):
+        assert not list(translate.continuations([left, block(2, 1, separator, "Section 2"), right]))
+    assert not list(translate.continuations([dict(left, en="We obtained good results."), right]))
+    assert not list(translate.continuations([left, dict(right, page=3)]))
+
+
 def test_glossary_merge_cache_and_force(tmp_path, monkeypatch):
     blocks = [
         block(1, 1, "title", "Title"), block(1, 2, "figure", "Caption"),

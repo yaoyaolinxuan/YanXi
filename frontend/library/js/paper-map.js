@@ -1,12 +1,13 @@
 // Deterministic seeds keep positions stable when the user reopens the library.
 const TAU=2*Math.PI;
 const colors=["var(--pg-read)","var(--pg-unread)","var(--pg-classic)","var(--pg-public)"];
-const shelves={read:"已读",unread:"待读",classic:"经典",public:"平台推荐"};
+const shelves={unread:"未读",to_read:"待读",skimmed:"略读",deep_read:"精读"};
+const markColors={unread:"var(--pg-unread)", to_read:"var(--pg-classic)", skimmed:"var(--pg-public)", deep_read:"var(--pg-read)"};
 export function groupPapers(nodes,mode){
   const keys=mode==="topic" ? [...new Set(nodes.map(n=>n.topic))].sort((a,b)=>a.localeCompare(b,"zh"))
-    : Object.keys(shelves).filter(k=>k!=="public"||nodes.some(n=>n.is_public));
-  return keys.map((key,i)=>({key,name:mode==="topic"?key:shelves[key],color:colors[i%colors.length],
-    items:nodes.filter(n=>n[mode]===key).sort((a,b)=>a.id.localeCompare(b.id))}));
+    : Object.keys(shelves);
+  return keys.map((key,i)=>({key,name:mode==="topic"?key:shelves[key],color:mode==="topic"?colors[i%colors.length]:markColors[key],
+    items:nodes.filter(n=>(mode==="group"?n.status:n.topic)===key).sort((a,b)=>a.id.localeCompare(b.id))}));
 }
 
 function hash(s){

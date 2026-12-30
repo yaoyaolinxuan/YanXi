@@ -4,9 +4,9 @@ import {api,element as el} from "./library.js";
 const routes=new Map([
   ["results",["实验台","#experiments"]],
   ["writing",["写作台","#write"]],
-  ["original",["原文与素材","#source?mode=original"]],
+  ["original",["阅读工作台","#source?mode=original"]],
   ["papers",["论文库","#papers"]],
-  ["reading",["精读与问答","#source"]],
+  ["reading",["阅读工作台","#source"]],
   ["graph",["论文知识图谱","#papers?scope=all&expand=1"]],
 ]);
 const button=document.querySelector("#project-skills-open");

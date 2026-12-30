@@ -11,7 +11,7 @@ function mapBox(page, bbox) {
   return right > x && bottom > y ? { x, y, right, bottom } : null;
 }
 
-function createReadingMinimap(paperId, onJump, onPosition) {
+function createReadingMinimap(paperId, onJump, onPosition, onOpen) {
   const root = document.querySelector("#pdf-map");
   const toggle = document.querySelector("#map-toggle");
   const count = document.querySelector("#map-count");
@@ -118,6 +118,9 @@ function createReadingMinimap(paperId, onJump, onPosition) {
   function pin(id) {
     pinned = { id, y: scrollY, height: document.documentElement.scrollHeight };
     track(id);
+    // A citation may jump across several pages before the next animation frame.
+    // Keep the clickable marker on the same block as the progress bar.
+    show(regions.get(id));
     schedule();
   }
 
@@ -175,6 +178,7 @@ function createReadingMinimap(paperId, onJump, onPosition) {
     image.decoding = "async";
     const mark = document.createElement("span");
     mark.className = "map-mark";
+    mark.title = "从标记处阅读全文";
     mark.hidden = true;
     button.append(image, mark);
     list.append(button);
@@ -184,8 +188,12 @@ function createReadingMinimap(paperId, onJump, onPosition) {
     images.observe(image);
     button.addEventListener("click", event => {
       preview.hidden = true;
+      if (event.target === mark && current?.page === page && !mark.hidden) {
+        onOpen(number, current.id);
+        return;
+      }
       if (!page.regions.length) {
-        window.top.location.href = "/#source?" + new URLSearchParams({ paper: paperId, mode: "original", page: number });
+        onOpen(number);
         return;
       }
       const target = event.detail ? closest(page, event) : page.regions[0];
@@ -278,5 +286,5 @@ function createReadingMinimap(paperId, onJump, onPosition) {
   }, { passive: true });
   new ResizeObserver(schedule).observe(document.querySelector("#pages"));
   new ResizeObserver(() => center(current?.page)).observe(list);
-  return { update, section, pin, reset, restoreAnchor };
+  return { update, section, pin, reset, restoreAnchor, boxFor: id => regions.get(id)?.box };
 }

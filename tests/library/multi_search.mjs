@@ -58,11 +58,11 @@ for (const order of [["crossref","arxiv"], ["arxiv","crossref"]]) {
     const ui = start();
     for (const name of order) await ui.respond(name);
     const hasAction = label => ui.actions().some(element => element.textContent === label);
-    assert.ok(hasAction("下载全文到工作台"));
+    assert.ok(hasAction("下载并加入工作台"));
     ui.select(2);
-    assert.equal(hasAction("下载全文到工作台"), false);
+    assert.equal(hasAction("下载并加入工作台"), false);
     ui.select(0);
-    assert.ok(hasAction("下载全文到工作台"));
+    assert.ok(hasAction("下载并加入工作台"));
   });
 }
 
@@ -72,7 +72,7 @@ test("a metadata save survives a later arXiv response", async () => {
   await ui.actions().find(node => node.textContent === "保存题录到论文库").onclick();
   await ui.respond("arxiv");
   const labels = ui.actions().map(node => node.textContent);
-  assert.ok(labels.includes("已加入论文库 · 仅题录"));
-  assert.ok(labels.includes("下载全文到工作台"));
+  assert.ok(labels.includes("已加入论文库"));
+  assert.ok(labels.includes("下载并加入工作台"));
   assert.ok(!labels.includes("保存题录到论文库"));
 });

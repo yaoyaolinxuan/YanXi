@@ -4,9 +4,11 @@ import argparse
 import hashlib
 import json
 import re
+import unicodedata
 
 from backend.library import components as library_components
 
+from backend.shared.component_tags import extracted_tags
 from . import store
 from .glossary import object_schema, paper_lock, write_json
 from .llm import call_json
@@ -17,6 +19,10 @@ from .summary import (
 
 CARD_FIELDS = ("problem", "io", "formula", "procedure", "assumption", "scope", "limits",
                "transfer", "code_ref")
+
+
+def name_key(name):
+    return "".join(unicodedata.normalize("NFKC", name).casefold().split())
 
 
 def schema_for(tags):
@@ -41,14 +47,15 @@ def _card(row, paper_id, prefix, known, allowed_tags):
     component_id = f"{prefix}-{short}"
 
     return {
-        "id": component_id, "name": name, "canonical": canonical, "tags": tags,
+        "id": component_id, "name": name, "canonical": canonical,
+        "tags": extracted_tags(name, canonical, tags),
         "paper_id": paper_id, "sources": sources,
         **{field: row[field].strip() or "论文未报告" for field in CARD_FIELDS},
         "origin": "extracted", "is_new": False, "run_id": None,
     }
 
 
-def extract(paper, blocks):
+def generate(paper, blocks):
     paper_id = paper.get("id") or paper["paper_id"]
     short_name = paper.get("short_name") or paper.get("title") or paper_id
     # 使用稳定的论文标识，纯中文题名和同名论文也可分别入库。
@@ -61,12 +68,18 @@ def extract(paper, blocks):
                                  "tags": tags}, ensure_ascii=False)
     prompt += "\n论文块\n" + block_text(blocks)
     cards = {}
+    names = set()
     feedback = ""
     for _ in range(2):
         for row in call_json(prompt + feedback, schema)["components"]:
             card = _card(row, paper_id, prefix, known, tags)
-            if card:
-                cards.setdefault(card["id"], card)
+            if not card or card["id"] in cards:
+                continue
+            keys = {name_key(card[k]) for k in ("name", "canonical")}
+            if keys & names:
+                continue
+            cards[card["id"]] = card
+            names.update(keys)
             if len(cards) == 4:
                 break
         if cards:
@@ -75,7 +88,12 @@ def extract(paper, blocks):
     if not cards:
         raise ValueError(f"{paper_id} 未找到有出处的合格组件")
 
-    result = list(cards.values())
+    return list(cards.values())
+
+
+def extract(paper, blocks):
+    paper_id = paper.get("id") or paper["paper_id"]
+    result = generate(paper, blocks)
     directory = paper_dir(paper_id)
     directory.mkdir(parents=True, exist_ok=True)
     with paper_lock(directory):

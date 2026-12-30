@@ -207,3 +207,9 @@
   .component-card-title h3 { flex-basis: 100%; }
   .component-card-title { row-gap: 0; }
 }
+
+.component-jobs { max-width: var(--measure); margin-top: 14px; }
+.component-jobs summary { cursor: pointer; margin: 10px 0; color: var(--accent); font-size: 14px; }
+.component-job { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 6px 0; }
+.component-job a { flex: 1 1 200px; overflow-wrap: anywhere; }
+.component-job small { width: 100%; overflow-wrap: anywhere; }

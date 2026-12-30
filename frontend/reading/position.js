@@ -57,5 +57,6 @@ function createReadingPosition(onJump, onAnchor) {
   new ResizeObserver(() => {
     document.documentElement.style.setProperty("--reading-offset", ((bar.offsetHeight || 44) + 12) + "px");
   }).observe(bar);
-  return {update, section, track, get scope() { return scope; }};
+  return {update, section, track, get scope() { return scope; },
+    get current() { return entries.get(saved?.id); }};
 }

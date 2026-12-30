@@ -94,7 +94,7 @@ def browser(base, downloads):
     tmp=tempfile.mkdtemp(prefix="writer-chrome-")
     try:
         # A disposable profile alone still lets Chrome access the macOS login keychain.
-        keychain_flags = ["--use-mock-keychain"] if sys.platform == "darwin" else []
+        keychain_flags = ["--use-mock-keychain", "--enable-automation"] if sys.platform == "darwin" else []
         proc=subprocess.Popen([chrome, "--headless=new", "--disable-gpu", "--remote-debugging-port=0",
             *keychain_flags,
             "--window-size=1366,900", "--no-proxy-server", "--disable-extensions", "--disable-background-networking",
@@ -116,6 +116,10 @@ def browser(base, downloads):
                 tab.new_tab = lambda: connect(True)
                 return tab
             tab = connect()
+            if sys.platform == "darwin":
+                args = tab.cmd("Browser.getBrowserCommandLine")["arguments"]
+                if "--use-mock-keychain" not in args or "--user-data-dir="+tmp not in args:
+                    raise RuntimeError("Refusing to run without a mock keychain and a disposable profile")
             tab.cmd("Browser.setDownloadBehavior",behavior="allow",downloadPath=str(downloads))
             tab.cmd("Browser.grantPermissions",origin=base.rstrip("/"),permissions=["clipboardReadWrite","clipboardSanitizedWrite"])
             yield tab

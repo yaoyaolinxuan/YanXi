@@ -303,7 +303,7 @@ def _resolve(db, data):
 
 def _metadata(record):
     return dict(id=record["id"], title=record["title"], short_name=record["title"], year=record["year"] or 0,
-                venue=record["venue"], doi=record["doi"], is_classic=False, status="to_read",
+                venue=record["venue"], doi=record["doi"], is_classic=False, status="unread",
                 arxiv_id=None, openreview_forum=None, openalex_id=None)
 
 

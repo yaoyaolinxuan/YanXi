@@ -1,6 +1,6 @@
 import {button, el, request} from "./reader.js";
 import {matchesPaper, paperUrl} from "./discovery.js";
-import {waitForTask} from "./paper-import.js";
+import {joinReading, waitForTask} from "./paper-import.js";
 
 const post = (route, data = {}) => request("/api/library/references/" + route, data);
 const library = async () => (await request("/api/library/papers?scope=mine")).papers;
@@ -89,8 +89,8 @@ function mountZotero(changed) {
       try {
         const paper = await post("save", restore ? {token:item.token, restore:true} : {token:item.token});
         totals[paper.save_status]++;
-        Object.assign(item, {personal_id:paper.id, in_trash:false, has_fulltext:paper.has_fulltext,
-          message:{created:"题录已保存。", existing:"已在论文库中，无需重复保存。", restored:"已恢复原记录。"}[paper.save_status]});
+        Object.assign(item, {personal_id:paper.id, in_trash:false, has_fulltext:paper.has_fulltext, status:paper.status,
+          message:{created:"题录已保存到论文库，标为未读。", existing:"已在论文库中，无需重复保存。", restored:"已恢复原记录。"}[paper.save_status]});
         if (paper.has_fulltext) fulltext.push(paper.id);
         selected.delete(item);
       } catch (error) {
@@ -106,13 +106,14 @@ function mountZotero(changed) {
     report(notice, summary + (totals.failed ? "，请查看条目提示。" : "。"), totals.failed > 0);
   }
 
-  async function importPdf(item, key) {
+  async function importPdf(item, key, destination) {
     try {
-      const task = await post("zotero-pdf", {token:item.token, attachment:key});
+      const task = await post("zotero-pdf", {token:item.token, attachment:key, destination});
       const result = await waitForTask(task, text => report(notice, text));
       if (result?.paper_id !== item.personal_id) throw Error("请在论文库核对导入结果。");
       item.has_fulltext = true;
-      item.message = "全文已加入阅读工作台。";
+      item.status = result.status;
+      item.message = item.status === "unread" ? "已保存全文到论文库。" : "已保存全文，可在阅读工作台查看。";
       changed([item.personal_id]);
     } catch (error) {
       if (error.code === "in_trash") item.in_trash = true;
@@ -149,14 +150,31 @@ function mountZotero(changed) {
       actions.append(restore);
     } else if (item.personal_id) {
       actions.append(linkTo("查看题录", paperUrl(item.personal_id, false)));
+      const unread = item.status === "unread";
       if (item.has_fulltext) actions.append(linkTo("阅读原文", paperUrl(item.personal_id)));
       else if (item.attachments?.length) {
-        const files = el("select"), add = button("导入 PDF 到工作台");
+        const files = el("select"), add = button(unread ? "导入 PDF 到论文库" : "补充全文");
         files.setAttribute("aria-label", "选择 PDF 附件");
         for (const attachment of item.attachments) files.add(new Option(attachment.title, attachment.key));
         add.dataset.pdf = "";
-        add.onclick = () => run("正在读取本机 PDF…", () => importPdf(item, files.value));
+        add.onclick = () => run("正在读取本机 PDF…", () => importPdf(item, files.value, "library"));
         actions.append(files, add);
+        if (unread) {
+          const toReading = button("导入 PDF 到工作台");
+          toReading.onclick = () => run("正在读取本机 PDF…", () => importPdf(item, files.value, "reading"));
+          actions.append(toReading);
+        }
+      }
+      if (unread) {
+        const join = button("加入阅读工作台");
+        join.onclick = () => run("正在加入阅读工作台…", async () => {
+          const saved = await joinReading(item.personal_id);
+          item.status = saved.status;
+          item.message = item.has_fulltext ? "已加入阅读工作台。" : "已加入阅读工作台，可稍后补充全文。";
+          report(notice, item.message);
+          render();
+        });
+        actions.append(join);
       }
     } else if (item.attachments?.length) {
       actions.append(el("span", null, item.attachments.length + " 份 PDF · 保存题录后可选"));

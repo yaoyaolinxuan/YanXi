@@ -38,12 +38,19 @@ def _paper_availability(server, papers):
     fetches = paper_store.active_fetches(db)
     documents = paper_store.available_documents(db, papers[0]["id"] if len(papers) == 1 else None)
     stages, running, failed = {}, set(), set()
+    extraction = {}
     if server.reading_states and documents:
         visible = {p["id"]: documents[p["id"]] for p in papers if p["id"] in documents}
         stages, running, failed = server.reading_states(visible)
+        from backend.reading.component_jobs import snapshot
+        extraction = snapshot(db, visible)
     for paper in papers:
         pid = paper["id"]
+        paper["component_extraction"] = extraction.get(pid)
         paper["has_fulltext"] = pid in documents
+        paper["can_fetch"] = paper_store.can_fetch(paper)
+        paper["pdf_url"] = paper_store.document_url(documents[pid]) if pid in documents else None
+        paper.setdefault("is_public", False)
         if pid not in documents and pid in fetches:
             paper["fetch_task"] = fetches[pid]
         paper["reading_stages"] = stages.get(pid, {"summary": False, "translate": False, "full": False})
@@ -109,7 +116,8 @@ class Handler(BaseHTTPRequestHandler):
         if len(data) != size:
             raise Problem(400, "incomplete_upload", "文件传输不完整，请重试。")
         task = paper_store.enqueue_import(self.server.db, data, filename=params.get("filename","paper.pdf"),
-                                         paper_id=params.get("paper_id"), batch=batch)
+                                         paper_id=params.get("paper_id"), batch=batch,
+                                         destination=params.get("destination", "reading"))
         self.output(202, dict(task, task_id=task["id"]))
 
     def dispatch(self, method):
@@ -245,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
             return 200, overview.snapshot(db, reading_states=getattr(self.server, "reading_states", None))
         if resource == "graph" and not rest and method == "GET":
             scope = params.get("scope")
-            return 200, paper_graph.build_graph(db, include_public=scope == "all", reading_only=scope == "reading")
+            return 200, paper_graph.build_graph(db, reading_only=scope == "reading")
         if resource == "frontier":
             return insights.route(db, method, rest, data, models=self.server.models)
         if resource == "arxiv":
@@ -269,14 +277,18 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and not rest:
                 classic = bool_param(params.get("is_classic"))
                 scope = params.get("scope")
-                filters = dict(status=params.get("status"), is_classic=classic, query=params.get("q"))
-                papers = (discovery.list_all(db, **filters) if scope == "all"
+                filters = dict(status=params.get("status"), is_classic=classic)
+                papers = (discovery.list_all(db, include_public=False, **filters) if scope == "all"
                           else catalog.list_papers(db, trashed=scope == "trash", **filters))
+                if scope == "reading":
+                    papers = [paper for paper in papers if catalog.in_workbench(paper)]
                 publication.enrich(db, papers)
+                needle = params.get("q", "").strip().casefold()
+                if needle:
+                    papers = [p for p in papers if catalog.matches_query(p, needle)
+                              or needle in " ".join(p["authors"]).casefold()]
                 papers = publication.filter_papers(papers, params)
                 _paper_availability(self.server, papers)
-                if scope == "reading":
-                    papers = [paper for paper in papers if paper["has_fulltext"]]
                 return 200, {"papers":papers}
             if method == "POST" and not rest:
                 return catalog.upsert_paper(db, data)
@@ -293,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(rest) == 2 and rest[1] in ("trash", "restore") and method == "POST":
                 return 200, catalog.set_trashed(db, rest[0], rest[1] == "trash")
             if len(rest) == 2 and rest[1] == "status" and method == "PATCH":
-                return 200, catalog.set_paper_status(db,rest[0],data.get("status"))
+                return 200, catalog.set_paper_status(db, rest[0], data.get("status"), expected=data.get("expected"))
             if len(rest) == 2 and rest[1] == "fulltext" and method == "GET":
                 return 200, paper_store.fulltext(db,rest[0])
             if len(rest) == 2 and rest[1] == "component-candidates" and method == "GET":
@@ -304,7 +316,8 @@ class Handler(BaseHTTPRequestHandler):
             if len(rest) == 2 and rest[1] == "components" and method == "POST":
                 return components.collect_reading(db, rest[0], data)
             if len(rest) == 2 and rest[1] == "fetch" and method == "POST":
-                task = paper_store.enqueue_fetch(db,rest[0])
+                destination = data.get("destination", params.get("destination", "reading"))
+                task = paper_store.enqueue_fetch(db, rest[0], destination=destination)
                 return 202, dict(task, task_id=task["id"])
             if len(rest) == 2 and rest[1] == "figures":
                 if method == "GET":

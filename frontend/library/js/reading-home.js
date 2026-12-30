@@ -1,21 +1,20 @@
 import {api, element} from "./library.js";
 import {aiProgressLabel, paperSorter, publicationLabel, readingStates, researchPanel, researchTitle} from "/reading/research.js";
-import {followReading, reviewLink} from "./paper-access.js";
+import {followReading, paperAccess, reviewLink} from "./paper-access.js";
 import {matchesPaper} from "./discovery.js";
 import {bibliographyButton} from "./bibliography.js";
 import {mountPaperGraph} from "./paper-graph.js?v=timeline1";
-import {beginImport, pdfImportButton, taskProgress} from "./paper-import.js";
 
-function paperCard(paper, graph, statusControl, onChange) {
+function paperCard(paper, graph, statusControl, onChange, onSaved, connected) {
   const item = element("li");
   const link = element("a", undefined, "reading-home__card");
   const route = new URLSearchParams({paper: paper.id, mode: "original"});
-  link.href = "#source?" + route;
+  link.href = paper.has_fulltext ? "#source?" + route : "#papers?" + new URLSearchParams({paper:paper.id});
 
   const metadata = element("div", undefined, "reading-home__paper-meta");
   const availability = element("span", undefined, "reading-home__availability reading-home__availability--fulltext");
   function renderProgress() {
-    availability.textContent = "本机全文 · " + aiProgressLabel(paper.reading_stages, paper.reading_running, paper.reading_failed);
+    availability.textContent = !paper.has_fulltext ? "待补全文" : "本机全文 · " + aiProgressLabel(paper.reading_stages, paper.reading_running, paper.reading_failed);
   }
   renderProgress();
   if (paper.reading_running) queueMicrotask(() => {
@@ -29,12 +28,14 @@ function paperCard(paper, graph, statusControl, onChange) {
   if (paper.title !== name) body.append(element("p", paper.title));
 
   const action = element("div", undefined, "reading-home__paper-action");
-  const label = element("span", "阅读原文", "reading-home__open");
+  const label = element("span", paper.has_fulltext ? "阅读原文" : "查看题录", "reading-home__open");
   const arrow = element("span", "→", "reading-home__arrow");
   arrow.setAttribute("aria-hidden", "true");
   label.append(arrow);
   link.append(metadata, body, label);
-  action.append(bibliographyButton(paper.id), reviewLink(paper), statusControl(paper, () => onChange(paper)));
+  if (!paper.has_fulltext) action.append(paperAccess(paper, connected, {onSaved}));
+  else action.append(reviewLink(paper));
+  action.append(bibliographyButton(paper.id), statusControl(paper, () => onChange(paper)));
   item.append(link, researchPanel(paper, {kind:"home"}), action);
   item.classList.toggle("graph-choice", paper.id === graph.selected());
   item.onpointerenter = event => { if (event.pointerType !== "touch") graph.highlight(paper.id); };
@@ -42,7 +43,7 @@ function paperCard(paper, graph, statusControl, onChange) {
   return item;
 }
 
-export function mountReadingHome(root, statusControl, onSaved) {
+export function mountReadingHome(root, statusControl, onSaved, connected) {
   const home = element("div", undefined, "reading-home");
   const heading = element("div", undefined, "reading-home__heading");
   const search = element("label", undefined, "reading-home__search");
@@ -51,23 +52,9 @@ export function mountReadingHome(root, statusControl, onSaved) {
   input.setAttribute("aria-label", "搜索论文");
   input.placeholder = "搜索论文名、简称或编号";
   search.append(input);
-  const progress = taskProgress();
   const actions = element("div", undefined, "reading-home__heading-actions");
-  let follow;
-  const upload = pdfImportButton({
-    label: "导入 PDF",
-    start() {
-      follow = beginImport();
-      return progress.update;
-    },
-    done(result) {
-      progress.hide();
-      onSaved(result.paper_id, follow() && !root.closest("[hidden]"));
-    },
-    failed: progress.error,
-  });
-  actions.append(search, upload);
-  heading.append(element("h1", "我的论文"), actions);
+  actions.append(search);
+  heading.append(actions);
 
   const toolbar = element("div", undefined, "reading-home__toolbar");
   const filters = element("div", undefined, "reading-home__filters");
@@ -83,22 +70,20 @@ export function mountReadingHome(root, statusControl, onSaved) {
   classicLabel.append(classic, " 只看经典");
   const group = element("button");
   group.hidden = true;
-  const trash = element("a", "回收站", "paper-trash-link");
-  trash.href = "#papers?scope=trash";
   const list = element("ul", undefined, "reading-home__list");
   list.id = "reading-home-list";
   list.setAttribute("aria-label", "论文清单");
   const order = paperSorter(list);
-  toolbar.append(filters, classicLabel, count, group, trash, order.controls);
+  toolbar.append(filters, classicLabel, count, group, order.controls);
   const message = element("div", undefined, "reading-home__message");
   message.hidden = true;
   const head = element("div", undefined, "catalog-head");
   const summary = element("div");
-  const hint = element("p", "这里只显示已有本机全文的论文。仅保存的题录可在", "catalog-tip");
+  const hint = element("p", "待读、略读和精读的论文都在这里。未读论文可在", "catalog-tip");
   const library = element("a", "论文库");
-  library.href = "#papers?availability=record";
+  library.href = "#papers?status=unread";
   hint.append(library, "查看。");
-  summary.append(heading, hint, progress.root, toolbar);
+  summary.append(heading, hint, toolbar);
   const map = element("section");
   map.id = "reading-graph";
   map.setAttribute("aria-label", "我的论文知识图谱");
@@ -120,7 +105,7 @@ export function mountReadingHome(root, statusControl, onSaved) {
     render();
   }
 
-  for (const [value, title] of [["", "全部"], ...Object.entries(readingStates)]) {
+  for (const [value, title] of [["", "全部"], ...Object.entries(readingStates).filter(([key]) => key !== "unread")]) {
     const button = element("button", title);
     button.type = "button";
     button.setAttribute("aria-pressed", String(value === status));
@@ -137,6 +122,7 @@ export function mountReadingHome(root, statusControl, onSaved) {
   }
 
   function statusChanged(paper) {
+    if (paper.status === "unread") { void refresh(); return; }
     graph.updateStatus(paper);
     if (status) render();
     else order.statusChanged();
@@ -152,7 +138,8 @@ export function mountReadingHome(root, statusControl, onSaved) {
     });
 
     const selected = graph.selected();
-    if (fromGraph && selected && !matches.some(p => p.id === selected) && (query || classic.checked || status)) {
+    if (fromGraph && selected && papers.some(p => p.id === selected) &&
+        !matches.some(p => p.id === selected) && (query || classic.checked || status)) {
       clearFilters();
       return;
     }
@@ -162,14 +149,14 @@ export function mountReadingHome(root, statusControl, onSaved) {
     group.hidden = !name;
     group.textContent = name ? name + " ×" : "";
     count.textContent = `${visible.length} 篇论文`;
-    list.replaceChildren(...visible.map(paper => paperCard(paper, graph, statusControl, statusChanged)));
+    list.replaceChildren(...visible.map(paper => paperCard(paper, graph, statusControl, statusChanged, onSaved, connected)));
     order.refresh();
     message.hidden = visible.length > 0;
     if (visible.length) return;
     if (papers.length === 0) {
-      const catalog = element("a", "去论文库下载全文");
+      const catalog = element("a", "去论文库选择论文");
       catalog.href = "#papers";
-      message.replaceChildren(element("p", "还没有本机全文。可以导入 PDF，或"), catalog);
+      message.replaceChildren(element("p", "工作台还没有论文。"), catalog);
       return;
     }
     const reset = element("button", "清除筛选");
@@ -195,7 +182,7 @@ export function mountReadingHome(root, statusControl, onSaved) {
     try {
       const data = await api("/api/library/papers?scope=reading");
       if (current !== version) return;
-      papers = data.papers.filter(paper => paper.has_fulltext);
+      papers = data.papers;
       render(true);
     } catch (error) {
       if (current !== version) return;

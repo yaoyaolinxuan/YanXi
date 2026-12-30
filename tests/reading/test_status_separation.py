@@ -42,7 +42,7 @@ def upload(client, pid, version="v1"):
 
 def scoped(client):
     rows = client.get(READING, params={"scope": "reading"}).json()
-    assert all(row["has_fulltext"] and not row["is_trashed"] for row in rows)
+    assert all(init_catalog.in_workbench(row) for row in rows)
     return {row["id"]: row for row in rows}
 
 
@@ -62,7 +62,7 @@ def check(client, pid, *stages, running=False, failed=False, count=0):
 def test_reading_job_before_first_block_and_after_failure(workbench, monkeypatch):
     client, db = workbench
     init_catalog.set_paper_status(db, FIRST, "deep_read")
-    assert FIRST not in scoped(client)
+    assert not scoped(client)[FIRST]["has_fulltext"]
     upload(client, FIRST)
     assert check(client, FIRST)["status"] == "deep_read"
     entered, release = Event(), Event()
@@ -116,4 +116,4 @@ def test_current_edition_only_batched_results_and_legacy_list(workbench):
         check(client, FIRST)
     source = paper_store.source_pdf(db, FIRST)
     source.rename(source.with_suffix(".missing"))
-    assert FIRST not in scoped(client)
+    assert not scoped(client)[FIRST]["has_fulltext"]

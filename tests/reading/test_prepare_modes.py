@@ -561,3 +561,140 @@ def test_conflicting_manual_file_and_index_are_both_preserved(offline):
     assert store.get_blocks(pid)[0]["zh"] == "库内人工译文"
     assert any(json.loads(p.read_text())==rows for p in root.glob("blocks.unverified-*.json"))
     assert any(json.loads(p.read_text())==extra for p in cache.parent.glob("p1.unverified-*.json"))
+
+
+def test_component_queue_after_full_and_historical_batch(offline, monkeypatch):
+    from backend.reading import component_jobs
+    from backend.library import components as library
+
+    client, trace = offline
+    endpoint = "/api/reading/component-jobs"
+    first, second = add("one"), add("two")
+    payload = {"paper_ids": [first, second, first]}
+    run(client, first, "summary")
+    run(client, first, "translate")
+    assert client.get(url(first)).json()["stages"]["full"] is False
+    queue = team.extractions = component_jobs.ExtractionQueue(team.db_path)
+    assert client.post(endpoint, json=payload).json()["queued"] == 0
+    calls = []
+
+    def model(prompt, schema):
+        calls.append(prompt)
+        return {"components": [dict(id=name, name=name, canonical=name, tags=["分析方法"],
+                                    sources=["p1-b2"], **dict.fromkeys(components.CARD_FIELDS, "说明"))
+                               for name in ("alpha", "beta")]}
+
+    monkeypatch.setattr(components, "call_json", model)
+    run(client, first, "full")
+    queue.pool.submit(lambda: None).result(timeout=10)
+    rows = client.get(endpoint).json()
+    assert len(rows) == 1 and rows[0]["status"] == "done", rows
+    cards = library.search(team.db_path, paper_id=first)
+    assert len(cards) == 2 and cards[0]["source_refs"][0]["page"] == 1
+    assert "stable original" in cards[0]["source_refs"][0]["excerpt"]
+    assert client.post(endpoint, json=payload).json()["queued"] == 0
+    assert len(calls) == 1
+
+    team.extractions = None
+    run(client, second, "full")
+    team.extractions = queue
+    monkeypatch.setattr(components, "call_json", lambda *a: {"components":[]})
+    assert client.post(endpoint, json=payload).json()["queued"] == 1
+    queue.pool.submit(lambda: None).result(timeout=10)
+    assert any(r["status"] == "failed" for r in client.get(endpoint).json())
+    assert not library.search(team.db_path, paper_id=second)
+    monkeypatch.setattr(components, "call_json", model)
+    assert client.post(endpoint, json=payload).json()["queued"] == 1
+    queue.pool.submit(lambda: None).result(timeout=10)
+    assert all(r["status"] == "done" for r in client.get(endpoint).json())
+    assert len(library.search(team.db_path, paper_id=second)) == 2
+    assert len(calls) == 2
+
+
+def test_method_status_on_detail_list_and_poll_is_independent_of_ai_and_mark(offline, monkeypatch):
+    from backend.reading import component_jobs
+
+    client, _ = offline
+    first, second = add(arxiv="1606.08415"), add("other")
+    queue = team.extractions = component_jobs.ExtractionQueue(team.db_path)
+    started, release = Event(), Event()
+
+    def model(*args):
+        started.set()
+        assert release.wait(15)
+        raise ValueError("模拟提取失败")
+
+    def check(pid, expected):
+        detail = client.get(url(pid)).json()
+        row = next(p for p in client.get("/api/reading/papers?scope=reading").json() if p["id"] == pid)
+        status = client.get(url(pid) + "/component-job").json()
+        assert status["reading_scope"] == detail["reading_scope"]
+        state = status["component_extraction"]
+        assert state == detail["component_extraction"] == row["component_extraction"]
+        assert state["status"] == expected
+        assert detail["stages"]["full"] and row["reading_stages"]["full"]
+        assert not row["reading_running"] and not row["reading_failed"]
+        assert row["status"] == "to_read"
+        return state
+
+    monkeypatch.setattr(components, "call_json", model)
+    assert client.get(url(first)).json()["component_extraction"] is None
+    try:
+        run(client, first)
+        assert started.wait(5)
+        run(client, second)
+        check(first, "running")
+        check(second, "queued")
+    finally:
+        release.set()
+    queue.pool.submit(lambda: None).result(timeout=10)
+    assert check(first, "failed")["error"] == "模拟提取失败"
+    monkeypatch.setattr(components, "call_json", lambda *a: {"components": [
+        dict(id=name, name=name, canonical=name, tags=["评价与验证"], sources=["p1-b2"],
+             **dict.fromkeys(components.CARD_FIELDS, "说明")) for name in ("gelu", "dropout")]})
+    assert client.post("/api/reading/component-jobs", json={"paper_ids":[first]}).json()["queued"] == 1
+    queue.pool.submit(lambda: None).result(timeout=10)
+    assert check(first, "done") == {"status":"done", "error":"", "added":2, "count":2}
+    assert add("v2", "1606.08415") == first
+    assert client.get(url(first) + "/component-job").status_code == 409
+    assert client.get(url(first)).json()["component_extraction"] is None
+
+
+@pytest.mark.parametrize("change", ["replace", "trash", "manual"])
+def test_component_publication_rechecks_source_and_preserves_edits(offline, monkeypatch, change):
+    from backend.reading import component_jobs
+    from backend.library import components as library
+
+    client, _ = offline
+    pid = add(arxiv="2205.13504")
+    queue = team.extractions = component_jobs.ExtractionQueue(team.db_path)
+    started, release = Event(), Event()
+
+    def model(*args):
+        started.set()
+        assert release.wait(10)
+        return {"components": [dict(id=name, name=name, canonical=name, tags=["分析方法"],
+                                    sources=["p1-b2"], **dict.fromkeys(components.CARD_FIELDS, "自动说明"))
+                               for name in ("alpha", "beta")]}
+
+    monkeypatch.setattr(components, "call_json", model)
+    run(client, pid)
+    assert started.wait(5)
+    try:
+        assert client.post("/api/reading/component-jobs", json={"paper_ids":[pid]}).json()["queued"] == 0
+        if change == "replace":
+            assert add("v2", "2205.13504") == pid
+        elif change == "trash":
+            init_catalog.set_trashed(team.db_path, pid, True)
+        else:
+            library.save(team.db_path, dict(id="user-alpha", paper_id=pid, name="Alpha", canonical="alpha",
+                                            procedure="人工说明"))
+    finally:
+        release.set()
+    queue.pool.submit(lambda: None).result(timeout=10)
+    cards = library.search(team.db_path, paper_id=pid)
+    if change == "manual":
+        assert [c["procedure"] for c in cards if c["name"].lower() == "alpha"] == ["人工说明"]
+        assert any(c["name"] == "beta" for c in cards)
+    else:
+        assert not any(c["name"] in {"alpha", "beta"} for c in cards)

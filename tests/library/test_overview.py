@@ -66,7 +66,7 @@ def test_catalog_status_fulltext_and_resource_counts(db):
             con.execute("""INSERT INTO components(id, name, canonical, paper_id) VALUES (?, ?, ?, 'p1')""",
                         (f"c{i}", f"Method {i}", f"method{i}"))
     result = overview.snapshot(db)
-    assert result["counts"] == dict(papers=6, to_read=2, skimmed=2, deep_read=1, reread=1, fulltext=1,
+    assert result["counts"] == dict(papers=6, to_read=2, skimmed=2, deep_read=1, unread=1, fulltext=1,
                                     drafts=0, experiments=0, materials=4, components=6, active_jobs=0,
                                     ai_full=0, ai_running=0)
     assert [p["id"] for p in result["papers"]] == ["p5", "p4", "p3", "p2", "p1"]

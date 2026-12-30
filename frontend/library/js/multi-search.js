@@ -113,13 +113,15 @@ export function mountMultiSearch(card, changed) {
       const row = group.rows.get(provider);
       if (!group.cards.has(provider)) {
         const onChange = (...args) => {
-          group.membership = {personal_id:row.personal_id, in_trash:row.in_trash, has_fulltext:row.has_fulltext};
+          group.membership = {personal_id:row.personal_id, in_trash:row.in_trash, has_fulltext:row.has_fulltext, status:row.status};
           for (const [key, sibling] of group.rows) {
             if (key === provider) continue;
+            if (sibling.ambiguous || sibling.personal_id && sibling.personal_id !== row.personal_id) continue;
             Object.assign(sibling, group.membership);
             group.cards.delete(key);
           }
           changed(...args);
+          if (!group.cards.get(provider)?.isConnected) render(run);
         };
         const node = card(row, onChange, provider);
         node.dataset.provider = provider;
@@ -157,7 +159,16 @@ export function mountMultiSearch(card, changed) {
           group = {rows:new Map(), cards:new Map(), rank};
           run.groups.set(key, group);
         }
-        if (!group.rows.has(provider)) group.rows.set(provider, Object.assign(row, group.membership));
+        if (!group.rows.has(provider)) {
+          // An earlier card may already have been saved while this query ran.
+          const existing = group.membership || [...group.rows.values()].find(item => item.personal_id && !item.ambiguous);
+          if (existing && !row.ambiguous && ((!row.personal_id && !row.in_trash) ||
+              (group.membership && existing.personal_id === row.personal_id))) {
+            Object.assign(row, {personal_id:existing.personal_id, in_trash:existing.in_trash,
+              has_fulltext:existing.has_fulltext, status:existing.status});
+          }
+          group.rows.set(provider, row);
+        }
         group.rank = Math.min(rank, group.rank);
       }
       Object.assign(s, {page:s.page+1, total:data.total, next:data.has_more, notice:data.notice});

@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from backend.shared.profile import get_profile
-from . import init_catalog as catalog
+from . import init_catalog as catalog, paper_store
 
 
 TYPES = {"article", "inproceedings", "preprint", "book", "misc"}
@@ -108,6 +108,14 @@ def _object(raw):
     return value if isinstance(value, dict) else {}
 
 
+@lru_cache(maxsize=512)
+def _pdf_authors(db, document_id):
+    """Use the local PDF metadata only as a search hint, never as verified bibliography."""
+    manifest = paper_store._manifest_for(db, document_id)
+    names = manifest.get("authors") if isinstance(manifest, dict) else None
+    return tuple(s.strip() for s in names if isinstance(s, str) and s.strip()) if isinstance(names, list) else ()
+
+
 def _authors(raw):
     try:
         names = json.loads(raw) if raw else []
@@ -161,7 +169,7 @@ def enrich(db, papers):
             return rows
 
         edits = values("bibliography", "corrections", "source_id")
-        documents = values("paper_fulltext", "source")
+        documents = values("paper_fulltext", "source,document_id")
         links = values("paper_discovery", "source_url,reason,authors")
         works = values("paper_openalex", "authors")
         feed = values("frontier_records", "content")
@@ -175,12 +183,19 @@ def enrich(db, papers):
             venue = ""
         record = _object(feed.get(pid))
         url, reason, stored = links.get(pid, (None, None, None))
-        # Reference filters need authors without fetching each paper's full details.
         pmid_url = catalog.pubmed_url(pid)
         names = _authors(stored) if not pmid_url or url == pmid_url else []
         if not names and paper.get("openalex_matches_catalog") is True:
             names = _authors(works.get(pid))
-        paper["authors"] = corrections.get("authors", names)
+        source, doc_id = documents.get(pid, (None, None))
+        if not names and "authors" not in corrections and doc_id and paper_store.SHA256.fullmatch(doc_id):
+            try:
+                names = list(_pdf_authors(db, doc_id))
+            except (ValueError, OSError):
+                pass  # Missing files should not hide the catalog entry.
+        corrected = corrections.get("authors", names)
+        paper["authors"] = (corrected if isinstance(corrected, list) and
+                            all(isinstance(s, str) for s in corrected) else names)
         metadata = paper
         if url and url == pmid_url:
             metadata = dict(paper, pubmed={"reason":reason})
@@ -189,7 +204,7 @@ def enrich(db, papers):
         kind = classify(venue, metadata, record, configured=configured)
         if corrections.get("type") in TYPES:
             kind = corrections["type"]  # Even an explicit 'misc' overrides an inferred type.
-        sources = _sources(paper, corrections, _object(documents.get(pid)), url, record)
+        sources = _sources(paper, corrections, _object(source), url, record)
         paper.update(publication_type=kind, publication_venue=venue,
                      publication_year=corrections.get("year", paper.get("year")) or None,
                      source=sources[0], sources=sources)

@@ -4,6 +4,7 @@ const $ = (selector) => document.querySelector(selector);
 const params = new URLSearchParams(location.search);
 const paperId = params.get("paper");
 const reviewView = params.get("reviews") === "1";
+const openedReview = location.hash === "#sec-review";
 const embedded = window.parent !== window && params.get("embed") === "1";
 document.documentElement.classList.toggle("embedded", embedded);
 const researchTools = import("./research.js").catch(() => null);
@@ -16,8 +17,33 @@ function recordActivity(action) {
   });
 }
 
-function originalUrl(id) {
-  return "/#source?" + new URLSearchParams({paper:id, mode:"original"});
+let pdfEdition, pdfScope, headerLinkVisible = true;
+function updateFulltextShortcut() {
+  $("#reading-open-page").hidden = headerLinkVisible || !hasPDF || !$("#paper-trashed").hidden;
+}
+function originalUrl(page, id) {
+  const query = new URLSearchParams({paper:paperId, mode:"original", from:"detail"});
+  if (pdfEdition) query.set("edition", pdfEdition);
+  if (pdfScope && !id) query.set("resume", pdfScope);
+  if (page) query.set("page", page);
+  if (id) {
+    query.set("at", id);
+    // Same normalized coordinates as the thumbnail, independent of screen size or zoom.
+    const box = minimap.boxFor(id);
+    if (box) query.set("rect", [box.x, box.y, box.right, box.bottom].map(n => n.toFixed(6)).join(","));
+  }
+  return "/#source?" + query;
+}
+
+function syncFulltextLink() {
+  if (!paperId) return;
+  updateFulltextShortcut();
+  const item = readingPosition.current;
+  const href = originalUrl(item?.page, item?.id);
+  for (const link of [$("#read-original"), $("#reading-open-page")]) {
+    if (link.getAttribute("href") !== href) link.setAttribute("href", href);
+    link.title = item ? "从第 " + item.page + " 页当前段落阅读全文" : "阅读全文";
+  }
 }
 
 function canRead(paper) {
@@ -33,6 +59,7 @@ function showCatalogLink(paper) {
   }
   // 父窗口在切换页面时可能保留旧 iframe，避免旧请求强行跳走。
   $("#reader").hidden = $("#saved-fulltext").hidden = $("#ai-progress").hidden = true;
+  watchComponentProgress(null);
   const link = element("a", paper.is_trashed ? "查看回收站" : "去论文库获取全文");
   link.href = url;
   link.target = "_top";
@@ -50,6 +77,13 @@ function openReading(href) {
     return;
   }
   const url = new URL(href, location.href);
+  if (!paperId && url.searchParams.has("paper")) {
+    try {
+      sessionStorage.setItem("yanxi.desk.return", JSON.stringify({
+        query:deskQuery.value, filter:deskStatus.value, top:window.scrollY
+      }));
+    } catch { /* The active list is still usable without browser storage. */ }
+  }
   tellWorkspace("reading-open", url.searchParams.get("paper"), url.searchParams.get("reviews") === "1", url.hash.slice(1));
 }
 
@@ -64,13 +98,14 @@ if (embedded) document.addEventListener("click", event => {
   }
 });
 const paperPath = "/papers/" + encodeURIComponent(paperId);
-const fallbackMarks = { to_read: "待读", skimmed: "已略读", deep_read: "已精读", reread: "值得再读" };
+const fallbackMarks = { unread:"未读", to_read:"待读", skimmed:"略读", deep_read:"精读" };
 const fieldLabels = { problem: "问题", method: "方法", novelty: "主要贡献", result: "研究发现", cost: "研究投入与约束" };
 const kindLabels = { title: "标题", text: "正文", figure: "图", table: "表", equation: "公式" };
 const noteLabels = { key: "关键信息", insight: "思考与引申", doubt: "疑点" };
 const cardsById = new Map();
 const blockSections = new Map();
 const deferredByBlock = new Map();
+const translationView = createTranslationView();
 let readingJob;
 let detailTools;
 let hasPDF;
@@ -99,12 +134,21 @@ function goToBlock(id) {
   jump(id);
 }
 function reportPosition(id) {
+  syncFulltextLink();
   if (!embedded) {
     history.replaceState({readingScope:readingPosition.scope}, "", "#" + id);
   } else tellWorkspace("reading-position", paperId, reviewView, id);
 }
 const readingPosition = createReadingPosition(goToBlock, reportPosition);
-const minimap = createReadingMinimap(paperId, goToBlock, readingPosition.track);
+const minimap = createReadingMinimap(paperId, goToBlock, readingPosition.track,
+  (page, id) => { window.top.location.href = originalUrl(page, id); });
+if (paperId) {
+  // Keep a single visible entry when the header has scrolled out of view.
+  new IntersectionObserver(entries => {
+    headerLinkVisible = entries.at(-1).isIntersecting;
+    updateFulltextShortcut();
+  }).observe($("#read-original"));
+}
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -142,6 +186,7 @@ function toast(message) {
 
 const deleteDialog = $("#delete-paper-dialog");
 const deleteConfirm = $("#delete-paper-confirm");
+const moveBack = $("#move-paper-back");
 const deleteCancel = $("#delete-paper-cancel");
 const deleteError = $("#delete-paper-error");
 const trashChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("yanxi-paper-trash") : null;
@@ -159,6 +204,9 @@ function configureDelete(button, paper, onDeleted) {
   button.onclick = () => {
     if (deleteDialog.open || deleteConfirm.disabled) return;
     pendingDelete = { id: paper.id, onDeleted };
+    moveBack.hidden = (paperId ? $("#statuses [aria-pressed=true]")?.value : paper.status) === "unread";
+    $("#delete-paper-help").textContent = (moveBack.hidden ? "" : "移回论文库会标为未读，保留全文、AI 结果和阅读位置。") +
+      "直接删除会同时从两处移除，可在回收站恢复。";
     $("#delete-paper-name").textContent = title;
     deleteError.hidden = true;
     deleteDialog.showModal();
@@ -168,10 +216,30 @@ function configureDelete(button, paper, onDeleted) {
 deleteCancel.onclick = () => deleteDialog.close();
 deleteDialog.onclose = () => { pendingDelete = null; };
 deleteDialog.oncancel = event => { if (deleteConfirm.disabled) event.preventDefault(); };
+moveBack.onclick = async () => {
+  if (!pendingDelete || deleteConfirm.disabled) return;
+  const {id,onDeleted} = pendingDelete;
+  moveBack.disabled = deleteConfirm.disabled = deleteCancel.disabled = true;
+  deleteError.hidden = true;
+  try {
+    const result = await api("/papers/" + encodeURIComponent(id) + "/status", {status:"unread"}, AbortSignal.timeout(15000));
+    if (result.status !== "unread") throw Error("未能确认移回结果，请刷新后重试。");
+    const tools = await researchTools;
+    tools?.recordPaperActivity(id, "移回论文库");
+    tools?.readingChanges?.postMessage({paper:id, mark:"unread"});
+    deleteDialog.close();
+    onDeleted(true);
+  } catch(error) {
+    deleteError.textContent = error.message;
+    deleteError.hidden = false;
+  } finally {
+    moveBack.disabled = deleteConfirm.disabled = deleteCancel.disabled = false;
+  }
+};
 deleteConfirm.onclick = async () => {
   if (!deleteDialog.open || deleteConfirm.disabled) return;
   const {id, onDeleted} = pendingDelete;
-  deleteConfirm.disabled = deleteCancel.disabled = true;
+  moveBack.disabled = deleteConfirm.disabled = deleteCancel.disabled = true;
   deleteConfirm.textContent = "正在移入…";
   deleteError.hidden = true;
   try {
@@ -190,8 +258,8 @@ deleteConfirm.onclick = async () => {
     deleteError.hidden = false;
     return;
   } finally {
-    deleteConfirm.disabled = deleteCancel.disabled = false;
-    deleteConfirm.textContent = "移入回收站";
+    moveBack.disabled = deleteConfirm.disabled = deleteCancel.disabled = false;
+    deleteConfirm.textContent = "直接删除";
   }
   deleteDialog.close();
   if (embedded) tellWorkspace("paper-trash-changed", id);
@@ -201,7 +269,9 @@ deleteConfirm.onclick = async () => {
 
 function showTrashStatus(trashed) {
   $("#paper-trashed").hidden = !trashed;
+  updateFulltextShortcut();
   $("#delete-paper").hidden = trashed;
+  if (trashed) watchComponentProgress(null);
 }
 
 if (trashChannel) trashChannel.onmessage = ({data}) => {
@@ -210,40 +280,43 @@ if (trashChannel) trashChannel.onmessage = ({data}) => {
     deleteDialog.close();
   }
   if (!paperId) loadLibrary().catch(error => toast(error.message));
-  else if (data.paper === paperId && $("#delete-paper").dataset.paper === paperId) showTrashStatus(data.is_trashed);
+  else if (data.paper === paperId && $("#delete-paper").dataset.paper === paperId) {
+    showTrashStatus(data.is_trashed);
+    if (!data.is_trashed) void watchJob();
+  }
 };
 
 const upload = $("#upload");
 const picker = $("#pdf-file");
 const uploadLabel = "导入 PDF";
 upload.textContent = uploadLabel;
+// Only the standalone development server has no catalog. Direct bookmarks in
+// the integrated app return to the canonical list or detail, just like links.
+async function standalone() {
+  if (embedded) return false;
+  try {
+    await api("/health");
+    const route = new URLSearchParams(params);
+    route.delete("embed");
+    route.delete("v");
+    route.set("mode","reading");
+    const anchor = location.hash.slice(1);
+    if (anchor) route.set(/^p\d+-b\d+$/.test(anchor) ? "block" : "reading_section", anchor);
+    location.replace("/#source?" + route);
+    return true;
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    upload.hidden = false;
+    return false;
+  }
+}
 upload.addEventListener("click", () => picker.click());
 picker.addEventListener("change", async () => {
   const file = picker.files[0];
-  if (!file || upload.disabled) return;
+  if (!file || upload.disabled || upload.hidden) return;
   upload.disabled = true;
   upload.textContent = "正在导入…";
   try {
-    // A direct /reading/ bookmark in the integrated app must behave like the iframe.
-    const workbench = embedded || await api("/health").then(info => {
-      if (info.connected !== true) throw new Error("阅读工作台尚未连接，请稍后重试。");
-      return true;
-    }, error => {
-      if (error.status === 404) return false; // Standalone reading dev server.
-      throw error;
-    });
-    if (workbench) {
-      // 工作台的单篇导入与「原文与素材」共用同一条路径，精读由用户另行发起。
-      const {uploadPDF, waitForTask, readingChoicesUrl} = await import("/paper-import.js");
-      const task = await uploadPDF(file);
-      const result = task.paper_id ? task : await waitForTask(task, (_, progress) => {
-        upload.textContent = Number.isFinite(progress) ? "正在导入 " + progress + "%" : "正在导入…";
-      });
-      if (!result?.paper_id) throw new Error("未收到导入结果，请检查论文库。");
-      if (embedded) parent.postMessage({type:"reading-imported", paper:result.paper_id}, location.origin);
-      else location.assign("/" + readingChoicesUrl(result.paper_id));
-      return;
-    }
     const body = new FormData();
     body.append("file", file);
     const result = await api("/papers", body);
@@ -305,8 +378,8 @@ function progressText({ stage, done, total, message }) {
     return total ? `正在补译，已处理 ${done}/${total} 页` : message || "正在准备补译";
   }
   if (stage === "segment" || stage === "translate") {
-    const action = stage === "segment" ? "切分正文" : "翻译正文";
-    return total ? `正在${action}，已处理 ${done}/${total} 页` : message || "正在准备精读";
+    const action = stage === "segment" ? "解析原文" : "翻译正文";
+    return total ? `正在${action}，已处理 ${done}/${total} 页` + translationView.progressSuffix() : message || "正在准备精读";
   }
   if (stage === "error") return "处理出现错误，正在等待后续进度";
   if (stage === "summary" && !done) return "正在生成摘要";
@@ -317,7 +390,7 @@ function updateTaskButtons() {
   for (const button of document.querySelectorAll("[data-prepare]")) {
     const mode = button.dataset.prepare;
     const completed = mode !== "full" && stages?.[mode];
-    button.disabled = Boolean(requestingSection || requestingMode || !readingJob?.finished || completed);
+    button.disabled = Boolean(hasPDF === false || requestingSection || requestingMode || !readingJob?.finished || completed);
   }
 }
 
@@ -496,6 +569,7 @@ function renderBlock(block) {
   }
   card.querySelector(".translation h3").textContent = translated ? "中文翻译" : deferredByBlock.has(block.id) ? "原文" : "未翻译";
   card.querySelector(".translation p").textContent = translated || block.en;
+  translationView.attach(card.querySelector(".translation"), block);
   card.querySelector(".notes")?.remove();
   if (block.notes.length) {
     const notes = element("div", undefined, "notes");
@@ -627,7 +701,7 @@ function renderPages(blocks) {
       previous = section.firstElementChild;
     }
     const range = deferredByBlock.get(block.id);
-    const version = JSON.stringify([block, Boolean(range)]);
+    const version = JSON.stringify([block, Boolean(range), translationView.neighbors.get(block.id)]);
     let card = cardsById.get(block.id);
     if (blockVersions.get(block.id) !== version) {
       card = renderBlock(block);
@@ -825,9 +899,9 @@ function updateContent(data, job) {
   }
   if (canTrash(data.paper)) {
     showTrashStatus(Boolean(data.paper.is_trashed));
-    configureDelete($("#delete-paper"), data.paper, () => {
+    configureDelete($("#delete-paper"), data.paper, moved => {
       stopWatching();
-      showTrashStatus(true);
+      showTrashStatus(!moved);
       openReading(reviewView ? "?reviews=1" : "./");
     });
   }
@@ -845,15 +919,33 @@ function updateContent(data, job) {
   }
   blocks = data.blocks;
   indexDeferredSections(data.deferred_sections);
+  translationView.update(data, job);
   summary = data.summary;
   stages = data.stages;
+  watchComponentProgress(data, job);
   updateJob(job, data.paper?.has_fulltext);
-  // 有些论文只有公开讨论，还没有正文。进入审稿页时不展示空摘要和论文问答。
-  const reviewsOnly = !showChoices && !blocks.length && !summary && location.hash === "#sec-review";
+  // A metadata-only record is already in this desk. Keep its mark and reviews
+  // available and let the user attach a PDF to this same paper.
+  const missing = embedded && data.paper.has_fulltext === false;
+  if (missing) {
+    pendingHash = "sec-review";
+    showChoices = false;
+  } else if (!$("#missing-fulltext").hidden && !openedReview) {
+    // The empty PDF previously showed reviews as a fallback, not as a choice.
+    pendingHash = "sec-summary";
+    showChoices = true;
+  }
+  const reviewsOnly = missing || (!showChoices && !blocks.length && !summary && location.hash === "#sec-review");
+  $("#missing-fulltext").hidden = $("#review-supplement").hidden = !missing;
+  $("#review-choices").hidden = !embedded || missing || !reviewsOnly;
+  $("#reading-tools").hidden = !embedded || missing;
   $("#reader").classList.toggle("reviews-only", reviewsOnly);
   buildSections();
   const readable = blocks.filter(block => block !== mainTitle);
+  pdfEdition = data.paper.document_id;
+  pdfScope = data.pdf_scope;
   const savedBlock = readingPosition.update(data.reading_scope, readable);
+  syncFulltextLink();
   // 仅普通重开时恢复。指定入口、换版和后台任务刷新都保留各自的定位。
   if (!activeSection && !replaced && !pendingHash && !reviewView && params.get("ask") !== "1") {
     pendingHash = savedBlock;
@@ -862,7 +954,7 @@ function updateContent(data, job) {
     reportPosition("sec-summary");
     window.scrollTo(0, 0);
   }
-  minimap.update(data.paper, readable);
+  minimap.update(data.paper, readable).then(syncFulltextLink);
   const head = $(".paper-head");
   if (mainTitle) head.id = mainTitle.id;
   else head.removeAttribute("id");
@@ -952,7 +1044,7 @@ function watchJob() {
         if (stopped) return;
         detailTools = tools;
         hasPDF = data.paper.has_fulltext;
-        if (!canRead(data.paper)) {
+        if (!canRead(data.paper) && (data.paper.is_trashed || (!embedded && location.hash !== "#sec-review"))) {
           stopWatching();
           readingJob = null;
           showCatalogLink(data.paper);
@@ -1149,6 +1241,78 @@ $("#question-form").addEventListener("submit", async (event) => {
 });
 
 let libraryVersion = 0;
+let currentLibrary;
+const deskQuery = $("#desk-query"), deskStatus = $("#desk-status");
+const selection = $("#desk-selection"), picked = new Map();
+const operation = $("#desk-operation"), selectAll = $("#desk-all"), applySelection = $("#desk-apply");
+let applying = false, confirmingTrash = false, deskTop = 0;
+if (embedded && !paperId) {
+  try {
+    const last = JSON.parse(sessionStorage.getItem("yanxi.desk.return"));
+    sessionStorage.removeItem("yanxi.desk.return");
+    if (last) {
+      deskQuery.value = last.query || "";
+      deskStatus.value = last.filter || "";
+      if (Number.isFinite(last.top)) deskTop = last.top;
+    }
+  } catch { /* No previous search or browser storage. */ }
+  if (reviewView) deskStatus.value = "reviews";
+}
+function updateSelection(reset = true) {
+  if (reset) {
+    confirmingTrash = false;
+    $("#desk-feedback").textContent = "";
+  }
+  const all = [...document.querySelectorAll(".desk-pick")];
+  const selected = all.filter(box=>box.checked).length;
+  selectAll.indeterminate = selected>0 && selected<all.length;
+  selectAll.checked = selected>0 && selected===all.length;
+  selectAll.disabled = !all.length;
+  $("#desk-clear").disabled = !picked.size;
+  const extra = picked.size-selected;
+  $("#desk-picked").textContent = "已选 "+picked.size+" 篇"+(extra ? "（含筛选外 "+extra+" 篇）":"");
+  applySelection.disabled = !picked.size || !operation.value || applying;
+  applySelection.textContent = confirmingTrash ? "确认移入回收站" : "应用";
+}
+function selectMode(active) {
+  if (applying) return;
+  selection.hidden = !active;
+  $("#library").classList.toggle("selecting",active);
+  picked.clear();
+  operation.value = "";
+  if (currentLibrary) renderLibrary(...currentLibrary);
+  parent.postMessage({type:"reading-select",active},location.origin);
+}
+selectAll.onchange = () => {
+  for (const box of document.querySelectorAll(".desk-pick")) {
+    if (selectAll.checked) picked.set(box.dataset.id,box.dataset.status);
+    else picked.delete(box.dataset.id);
+    box.checked = selectAll.checked;
+  }
+  updateSelection();
+};
+$("#desk-clear").onclick = () => {
+  picked.clear();
+  for (const box of document.querySelectorAll(".desk-pick")) box.checked=false;
+  updateSelection();
+};
+operation.onchange = () => updateSelection();
+applySelection.onclick = () => {
+  if (applying || !picked.size || !operation.value || selection.hidden) return;
+  if (operation.value === "trash" && !confirmingTrash) {
+    confirmingTrash = true;
+    $("#desk-feedback").textContent = "将从工作台和论文库移除 "+picked.size+" 篇，可在论文库回收站恢复。";
+    updateSelection(false);
+    return;
+  }
+  const selected = currentLibrary[0].filter(p=>picked.has(p.id)).map(({id,title})=>({id,title,status:picked.get(id)}));
+  if (!selected.length) return;
+  applying = $("#library").inert = true;
+  parent.postMessage({type:"reading-batch",selected,action:operation.value},location.origin);
+};
+deskQuery.oninput = deskStatus.onchange = () => {
+  if (currentLibrary) renderLibrary(...currentLibrary);
+};
 let libraryOrder;
 let progressTimer;
 async function loadLibrary() {
@@ -1161,7 +1325,7 @@ async function loadLibrary() {
   if (version === libraryVersion) renderLibrary(papers, available, cards);
 }
 
-// 多篇论文共用一次核对。只替换进度文字，保留排序、当前焦点和展开的研究卡。
+// 多篇论文共用一次核对。保留已有列表和排序，仅在提取完成后更新对应论文的研究卡。
 function followLibraryProgress(pending, tools) {
   clearTimeout(progressTimer);
   const version = libraryVersion;
@@ -1172,23 +1336,35 @@ function followLibraryProgress(pending, tools) {
         const rows = await api("/papers?scope=reading", undefined, AbortSignal.timeout(15000));
         if (version !== libraryVersion) return;
         const latest = new Map(rows.map(paper => [paper.id, paper]));
-        for (const [id, {paper, node}] of pending) {
+        for (const [id, {paper, node, methods}] of pending) {
           const fresh = latest.get(id);
           if (!fresh || !node.isConnected) {
             if (node.isConnected) node.textContent = "AI 进度暂不可用";
+            renderComponentProgress(methods, null);
             pending.delete(id);
             continue;
           }
           paper.reading_stages = fresh.reading_stages;
           paper.reading_running = fresh.reading_running;
           paper.reading_failed = fresh.reading_failed;
+          const previous = paper.component_extraction?.status;
+          paper.component_extraction = fresh.component_extraction;
+          paper.block_count = fresh.block_count;
+          renderComponentProgress(methods, paper.component_extraction);
+          if (previous !== "done" && paper.component_extraction?.status === "done" && tools?.researchPanel) {
+            const panel = node.closest(".paper-row")?.querySelector(".research-panel");
+            if (panel) panel.replaceWith(tools.researchPanel(paper, {kind:"reading"}));
+          }
           node.textContent = progressLabel(tools, paper.reading_stages, paper.reading_running, paper.reading_failed);
-          if (!paper.reading_running) pending.delete(id);
+          if (!paper.reading_running && !componentBusy(paper.component_extraction)) pending.delete(id);
         }
       } catch {
         if (version !== libraryVersion) return;
-        for (const [id, {node}] of pending) {
-          if (node.isConnected) node.textContent = "AI 进度暂不可用";
+        for (const [id, {node, methods, paper}] of pending) {
+          if (node.isConnected) {
+            if (paper.reading_running) node.textContent = "AI 进度暂不可用";
+            if (componentBusy(paper.component_extraction)) renderComponentProgress(methods, {status:"unknown"});
+          }
           else pending.delete(id);
         }
       }
@@ -1199,12 +1375,18 @@ function followLibraryProgress(pending, tools) {
 }
 
 function renderLibrary(papers, available, cards) {
-  const local = papers.filter(p => !p.is_trashed && canRead(p));
-  const readable = local.filter(p => p.has_fulltext || p.block_count > 0);
+  currentLibrary = [papers, available, cards];
+  const local = papers.filter(p => !p.is_trashed);
+  const readable = local.filter(p => p.has_fulltext !== undefined || p.block_count > 0);
   const reviewed = local.filter(p => available?.[p.id]?.count > 0);
-  const visible = reviewView ? reviewed : readable;
+  const query = deskQuery.value.trim().toLowerCase();
+  const reviews = embedded ? deskStatus.value === "reviews" : reviewView || deskStatus.value === "reviews";
+  const visible = (reviews ? reviewed : readable).filter(p => (!deskStatus.value || deskStatus.value==="reviews" || deskStatus.value === p.status) &&
+    (!query || [p.title, p.short_name, p.id, p.venue, p.authors, p.doi, cards?.researchTitle(p)].join(" ").toLowerCase().includes(query)));
+  $("#desk-filters").hidden = false;
+  $("#desk-matches").textContent = visible.length + " 篇";
   $("#view-papers span").textContent = readable.length;
-  $("#view-trash").hidden = !embedded && !papers.some(canTrash);
+  $("#desk-status option[value=reviews]").textContent = available ? "有审稿 · "+reviewed.length : "有审稿";
   $("#view-reviews span").textContent = available ? reviewed.length : "…";
   $(reviewView ? "#view-reviews" : "#view-papers").setAttribute("aria-current", "page");
   const summary = $("#library-summary");
@@ -1212,51 +1394,70 @@ function renderLibrary(papers, available, cards) {
   if (!available) {
     summary.textContent = "审稿标记暂时无法载入，请刷新重试。";
     summary.hidden = false;
-  } else if (reviewView && reviewed.length) {
-    const total = reviewed.reduce((n, p) => n + available[p.id].count, 0);
-    const ready = reviewed.filter((p) => available[p.id].state === "ready").length;
-    summary.textContent = reviewed.length + " 篇论文，共 " + total + " 份正式审稿，" + ready + " 篇已整理。";
+  } else if (reviews && visible.length) {
+    const total = visible.reduce((n, p) => n + available[p.id].count, 0);
+    const ready = visible.filter((p) => available[p.id].state === "ready").length;
+    summary.textContent = visible.length + " 篇论文，共 " + total + " 份正式审稿，" + ready + " 篇已整理。";
     summary.hidden = false;
   }
   const list = $("#paper-list");
   if (embedded) {
-    $("#library-hint").hidden = false;
-    $("#view-papers").firstChild.textContent = "本机全文 ";
-    $("#library .library-head").append($(".nav-actions"));
-    $("#library-link").hidden = true;
-    $(".masthead").hidden = true;
+    $("#library .library-head").hidden = $(".masthead").hidden = true;
   }
   if (cards && !libraryOrder) {
     libraryOrder = cards.paperSorter(list);
-    $("#library .library-views").after(libraryOrder.controls);
+    if (embedded) {
+      const density = element("details",undefined,"desk-display");
+      density.append(element("summary","显示"), libraryOrder.controls.querySelector(".research-bar"));
+      libraryOrder.controls.querySelector(".paper-sort").after(density);
+      $("#desk-matches").before(libraryOrder.controls);
+    } else $("#library .library-views").after(libraryOrder.controls);
   }
   list.replaceChildren();
   const pending = new Map();
   for (const paper of visible) {
     const review = available?.[paper.id];
     const row = element("div", undefined, "paper-row");
-    const href = "?paper=" + encodeURIComponent(paper.id) + (reviewView ? "&reviews=1" : "");
+    const href = "?paper=" + encodeURIComponent(paper.id) + (reviews ? "&reviews=1" : "");
     const link = element("a", undefined, "paper-link");
-    link.href = href + (reviewView ? "#sec-review" : "");
+    link.href = href + (reviews ? "#sec-review" : "");
     const title = cards?.researchTitle(paper) || paper.title;
     const status = (cards?.readingStates ?? fallbackMarks)[paper.status] || "未标记";
     const details = [cards?.publicationLabel(paper) ?? paper.venue, "个人阅读标记「" + status + "」",
-      paper.has_fulltext ? "本机全文" : paper.block_count ? "" : "未导入正文"];
+      paper.has_fulltext ? "本机全文" : paper.block_count ? "" : "待补全文"];
     const meta = element("small", details.filter(Boolean).join(" · "), "paper-meta");
     if (paper.has_fulltext) {
       const node = element("span", progressLabel(cards, paper.reading_stages, paper.reading_running, paper.reading_failed), "ai-progress");
-      meta.append(" · ", node);
-      if (paper.reading_running) pending.set(paper.id, {node, paper});
+      const methods = element("span", "", "component-progress");
+      renderComponentProgress(methods, paper.component_extraction);
+      meta.append(" · ", node, methods);
+      if (paper.reading_running || componentBusy(paper.component_extraction)) pending.set(paper.id, {node, methods, paper});
     }
     if (title !== paper.title) meta.append(" · ", paper.title);
     link.append(element("strong", title), meta);
+    if (!selection.hidden) {
+      const box = element("input",undefined,"desk-pick");
+      box.type = "checkbox";
+      box.dataset.id = paper.id;
+      box.dataset.status = paper.status;
+      box.setAttribute("aria-label","选择《"+title+"》");
+      box.checked = picked.has(paper.id);
+      box.onchange = () => {
+        if (box.checked) picked.set(paper.id,paper.status);
+        else picked.delete(paper.id);
+        updateSelection();
+      };
+      link.removeAttribute("href");
+      link.onclick = () => box.click();
+      row.append(box);
+    }
     row.append(link);
     const actions = element("div", undefined, "paper-row-actions");
-    if (paper.has_fulltext) {
-      const original = element("a", "阅读原文", "paper-original-link");
-      original.href = originalUrl(paper.id);
-      original.target = "_top";
-      actions.append(original);
+    if (paper.has_fulltext === false) {
+      const supplement = element(embedded ? "button" : "a", "补充全文", "paper-original-link");
+      if (embedded) supplement.onclick = () => tellWorkspace("reading-supplement", paper.id);
+      else supplement.href = "/#papers?" + new URLSearchParams({paper:paper.id});
+      actions.append(supplement);
     }
     if (!paper.is_trashed) {
       const label = {ready:"已整理", partial:"待补齐", original:"待整理"}[review?.state];
@@ -1270,31 +1471,58 @@ function renderLibrary(papers, available, cards) {
     if (canTrash(paper)) {
       const remove = element("button", "删除", "paper-delete");
       remove.type = "button";
-      configureDelete(remove, paper, () => {
+      configureDelete(remove, paper, moved => {
         if (row.isConnected) renderLibrary(papers.filter(p => p.id !== paper.id), available, cards);
         else loadLibrary().catch(error => toast(error.message));
-        toast("已移入回收站，可在论文库恢复。");
+        toast(moved ? "已移回论文库，阅读成果已保留。" : "已移入回收站，可在论文库恢复。");
       });
       actions.append(remove);
     }
-    if (actions.childElementCount) row.append(actions);
+    if (selection.hidden && actions.childElementCount) row.append(actions);
     if (cards) row.append(cards.researchPanel(paper, {kind:"reading"}));
     list.append(row);
   }
   followLibraryProgress(pending, cards);
   libraryOrder?.refresh();
-  if (!visible.length && (available || !reviewView)) {
-    const empty = embedded
-      ? (reviewView ? "本机全文中暂无正式审稿。" : "暂无本机全文。可导入 PDF 或从论文库下载全文。")
-      : (reviewView ? "暂未收录正式审稿。" : "暂未导入论文正文。");
+  if (!selection.hidden) {
+    const valid = new Set(readable.map(p=>p.id));
+    for (const id of picked.keys()) if (!valid.has(id)) picked.delete(id);
+    updateSelection(!applying);
+  }
+  if (!visible.length && (available || !reviews)) {
+    const empty = reviews && !query ? "暂无正式审稿。" : query || deskStatus.value
+      ? "没有匹配的论文，请调整搜索或状态。"
+      : embedded ? "工作台暂无论文，请从论文库导入。" : "暂未导入论文正文。";
     list.append(element("p", empty, "empty"));
   }
   $("#library").hidden = false;
+  if (deskTop) {
+    window.scrollTo(0,deskTop);
+    deskTop = 0;
+  }
 }
 
 async function load() {
+  if (await standalone()) return;
   if (paperId) {
-    if (embedded) $("#library-link").textContent = reviewView ? "审稿列表" : "全文列表";
+    if (embedded) {
+      $("#library-link").textContent = "← 返回工作台";
+      $("#record-link").href = "/#papers?" + new URLSearchParams({paper:paperId});
+      $("#review-supplement").onclick = () => tellWorkspace("reading-supplement", paperId);
+      $("#review-choices").href = "?paper=" + encodeURIComponent(paperId) + "#sec-summary";
+      const tools = $("#reading-tools");
+      for (const link of tools.querySelectorAll("[data-tool]")) {
+        const tool = link.dataset.tool;
+        const destination = tool === "figures" ? {figures:"1"} : {tool};
+        link.href = "/#source?" + new URLSearchParams({paper:paperId, mode:"original", from:"detail", ...destination});
+      }
+      document.addEventListener("click", e=>{
+        if (!tools.contains(e.target) || e.target.closest("a")) tools.open = false;
+      });
+      tools.onkeydown = e=>{
+        if (e.key === "Escape") {tools.open=false; tools.querySelector("summary").focus();}
+      };
+    }
     if (reviewView) $("#library-link").href = "?reviews=1";
     await watchJob();
   } else {
@@ -1326,6 +1554,14 @@ $("#prepare-actions").addEventListener("click", async event => {
 
 researchTools.then(tools => {
   tools?.readingChanges?.addEventListener("message", ({data}) => {
+    if (Array.isArray(data?.updates)) {
+      if (!paperId) {
+        if (!embedded) loadLibrary().catch(error => toast(error.message));
+        return; // Embedded lists are refreshed once by the parent.
+      }
+      data = data.updates.find(update => update.paper === paperId);
+      if (data?.is_trashed) { showTrashStatus(true); return; }
+    }
     if (!data?.paper || (embedded && window.frameElement?.closest("[hidden]"))) return;
     if (!paperId) loadLibrary().catch(error => toast(error.message));
     else if (data.paper === paperId) {
@@ -1337,7 +1573,6 @@ researchTools.then(tools => {
   });
 });
 
-if (paperId) $("#read-original").href = originalUrl(paperId);
 if (embedded && paperId) {
   window.addEventListener("message", event => {
     if (event.origin !== location.origin || event.source !== parent) return;
@@ -1358,8 +1593,37 @@ if (embedded && paperId) {
 }
 
 if (embedded && !paperId) {
+  document.addEventListener("click",e=>{
+    const menu=$(".desk-display");
+    if (menu && (!menu.contains(e.target) || e.target.closest("button"))) menu.open=false;
+  });
+  document.addEventListener("keydown",e=>{
+    if (e.key!=="Escape" || document.querySelector("dialog[open]")) return;
+    const menu=$(".desk-display[open]");
+    if (menu) {menu.open=false; menu.querySelector("summary").focus();}
+    else if (!selection.hidden) selectMode(false);
+  });
   window.addEventListener("message", event => {
-    if (event.origin === location.origin && event.source === parent && ["reading-library-changed", "reading-visible"].includes(event.data?.type)) {
+    if (event.origin !== location.origin || event.source !== parent) return;
+    const data=event.data;
+    if (data?.type==="reading-select") selectMode(selection.hidden);
+    if (data?.type==="reading-batch" && applying) {
+      if (data.progress) { $("#desk-feedback").textContent=data.progress; return; }
+      applying = $("#library").inert = false;
+      for (const update of data.updates) picked.delete(update.paper);
+      if (!data.failures.length) selectMode(false);
+      else {
+        updateSelection();
+        toast(data.failures.length+" 篇未完成。"+data.failures.slice(0,2).join(" / "));
+      }
+    }
+    if (["reading-library-changed", "reading-visible"].includes(data?.type)) {
+      if (data.type==="reading-visible" && !selection.hidden) selectMode(false);
+      if (data.revealImports) {
+        // Newly imported papers are marked 待读 and may be hidden by the current filter.
+        deskQuery.value = deskStatus.value = "";
+        window.scrollTo(0, 0);
+      }
       loadLibrary().catch(error => toast(error.message));
     }
   });

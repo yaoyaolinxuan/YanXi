@@ -76,7 +76,7 @@ class DiscoveryTest(unittest.TestCase):
         self.assertIsNone(discovery.personal_id(self.db, self.record))
         with ThreadPoolExecutor(max_workers=3) as pool:
             saves = list(pool.map(lambda _: discovery.add_paper(self.db, self.record), range(3)))
-        self.assertEqual([s["status"] for s in saves], ["to_read"]*3)
+        self.assertEqual([s["status"] for s in saves], ["unread"]*3)
         self.assertEqual(len(init_catalog.list_papers(self.db)), 2)
         self.assertEqual(len(discovery.list_all(self.db)), 2)
         self.assertFalse(any(p["is_public"] for p in discovery.list_all(self.db)))
@@ -99,13 +99,13 @@ class DiscoveryTest(unittest.TestCase):
         local = "local:" + "f"*64
         with closing(sqlite3.connect(self.db)) as conn, conn:
             conn.execute("INSERT INTO papers(id,short_name,title,year,venue,arxiv_id,doi,status,is_classic)"
-                         " VALUES(?,?,?,0,'本地上传',?,?,'reread',0)",
+                         " VALUES(?,?,?,0,'本地上传',?,?,'skimmed',0)",
                          (local, "visual.pdf", "Example – Visual Search!", "2504.12345v3", "10.1234/EXAMPLE"))
         feed = [{"id": "one", "doi": self.record["doi"]}, {"id": "two", "title": self.record["title"]},
                 {"id": "three", "arxiv_id": self.record["arxiv_id"]}, {"id": "no-match"}]
         self.assertEqual(discovery.personal_ids(self.db, feed), {k: local for k in ("one", "two", "three")})
         self.assertEqual(discovery.add_paper(self.db, self.record)["id"], local)
-        self.assertEqual(init_catalog.get_paper(self.db, local)["status"], "reread")
+        self.assertEqual(init_catalog.get_paper(self.db, local)["status"], "skimmed")
         self.assertFalse(any(p["is_public"] for p in discovery.list_all(self.db)))
         self.assertEqual(len(paper_graph.build_graph(self.db, True)["nodes"]), 2)
         # The public version is already present under the upload's local ID.
@@ -132,7 +132,7 @@ class DiscoveryTest(unittest.TestCase):
         row, = discovery.list_all(self.db, query="Example Visual")
         self.assertEqual(row["source_url"], "https://openalex.org/W999999999991")
         self.assertEqual(row["topic"], feed["topic"])
-        self.assertEqual(row["status"], "to_read")
+        self.assertEqual(row["status"], "unread")
 
     def test_removing_personal_paper_preserves_public_feed(self):
         with closing(sqlite3.connect(self.db)) as conn, conn:

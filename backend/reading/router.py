@@ -216,6 +216,32 @@ def review_preview(paper_id: str):
     return reviews.preview(paper, store.get_blocks(paper_id))
 
 
+def _pdf_pages(paper_id):
+    if store.team:
+        from backend.library import paper_store
+        return paper_store.fulltext_page_count(store.team.db_path, paper_id)
+    from .summary import paper_dir
+    source = paper_dir(paper_id) / "paper.pdf"
+    try:
+        return len(pipeline.selected_pages(source, None)) if source.is_file() else None
+    except (OSError, ValueError, RuntimeError, pymupdf.FileDataError):
+        return None
+
+
+@router.get("/papers/{paper_id:path}/component-job")
+def paper_component_job(paper_id: str):
+    """Poll the independent queue without reading the manuscript or recomputing the catalog."""
+    from .component_jobs import snapshot
+    if not store.team or not store.team.extractions:
+        raise HTTPException(503, "请在研析工作台中提取组件。")
+    paper = require_paper(paper_id)
+    token = store.team.current_document(paper_id)
+    if not token or paper["is_trashed"]:
+        raise HTTPException(409, "全文已变更或论文已移入回收站。")
+    return {"reading_scope": _reading_scope(paper_id, token),
+            "component_extraction": snapshot(store.team.db_path, {paper_id: token})[paper_id]}
+
+
 @router.post("/papers/{paper_id:path}/status")
 def change_status(paper_id: str, body: StatusBody):
     paper = store.set_status(paper_id, body.status)
@@ -257,6 +283,30 @@ async def ask(paper_id: str, body: QuestionBody):
         raise HTTPException(exc.status, str(exc)) from exc
 
 
+class ExtractionBody(BaseModel):
+    paper_ids: list[str] = Field(min_length=1)
+
+
+@router.get("/component-jobs")
+def component_jobs():
+    from .component_jobs import eligible, snapshot
+    if not store.team or not store.team.extractions:
+        raise HTTPException(503, "请在研析工作台中提取组件。")
+    papers = eligible()
+    states = snapshot(store.team.db_path, {pid: v[0] for pid, v in papers.items()})
+    return [{"id": pid, "title": title, **states[pid]} for pid, (_, title) in papers.items()]
+
+
+@router.post("/component-jobs")
+def start_components(body: ExtractionBody):
+    from .component_jobs import eligible
+    if not store.team or not store.team.extractions:
+        raise HTTPException(503, "请在研析工作台中提取组件。")
+    papers = eligible()
+    selected = {pid: papers[pid][0] for pid in body.paper_ids if pid in papers}
+    return {"queued": store.team.extractions.enqueue(selected)}
+
+
 # 带斜杠的 DOI 由 path 参数接收。详情路由放在带后缀的接口之后。
 @router.get("/papers/{paper_id:path}")
 def paper_detail(paper_id: str):
@@ -272,13 +322,21 @@ def paper_detail(paper_id: str):
     if (not review and info["state"] in ("idle", "unavailable") and reviews.preview(paper, blocks)):
         # 补录归档后，以当前可读原文为准，不再显示上一次在线检索的失败提示。
         info = {"state": "original", "message": "", "has_originals": True}
+    stages = store.team.stage_state(paper_id, token, blocks, saved) if store.team else None
+    extraction = None
+    if stages and stages["full"] and store.team.extractions and not paper["is_trashed"]:
+        from .component_jobs import snapshot
+        extraction = snapshot(store.team.db_path, {paper_id: token})[paper_id]
     return {
         "paper": paper,
         "blocks": blocks,
         "reading_scope": _reading_scope(paper_id, token) if blocks else None,
+        "pdf_scope": _reading_scope(paper_id, paper["document_id"]) if paper.get("document_id") else None,
         "deferred_sections": pipeline.pending_sections(blocks),
+        "translation_scope": pipeline.translation_scope(blocks, _pdf_pages(paper_id)),
         "summary": saved,
-        "stages": store.team.stage_state(paper_id, token, blocks, saved) if store.team else None,
+        "stages": stages,
+        "component_extraction": extraction,
         "review": review,
         "review_status": info,
         "components": store.list_components(paper_id),

@@ -148,6 +148,23 @@ def pending_sections(blocks):
     return [section for section, rows in _sections(blocks) if any(map(_missing, rows))]
 
 
+def translation_scope(blocks, total_pages):
+    """Report default translation coverage separately from the PDF and pending tail."""
+    sections = list(_sections(blocks))
+    # Deferred sections form a contiguous suffix and can start mid-page.
+    body_end = len(blocks) - sum(len(rows) for _, rows in sections)
+    body = blocks[:body_end]
+    runs = [body] + [rows for section, rows in sections if section["kind"] != "references"]
+    return {
+        "total_pages": total_pages,
+        "body_pages": sorted({b["page"] for b in body if b["en"].strip()}),
+        "body_pending_pages": sorted({b["page"] for b in body if _missing(b)}),
+        "section_count": len(sections),
+        "continuations": [{"from_id": left["id"], "to_id": right["id"]}
+                          for run in runs for left, right in translate.continuations(run)],
+    }
+
+
 def body_blocks(blocks):
     deferred = {b["id"] for _, rows in _sections(blocks) for b in rows}
     return [b for b in blocks if b["id"] not in deferred]
@@ -390,6 +407,7 @@ def _translate_pages(paper, directory, by_page, target, terms, emit, *, stage="t
                for n, rows in by_page.items()}
     numbers = sorted(n for n, rows in pending.items() if rows)
     selected = {n: [b for b in rows if b["id"] in target] for n, rows in by_page.items()}
+    adjacent = translate.continuation_context(_all_blocks(selected))
     # A pre-existing glossary may have been built from the entire paper.
     request_text = "\n".join(b["en"] for n in numbers for b in pending[n]).casefold()
     configured = {term["en"] for term in glossary.profile_terms()}
@@ -402,7 +420,7 @@ def _translate_pages(paper, directory, by_page, target, terms, emit, *, stage="t
         context = previous[-1]["en"] if previous and previous[-1]["id"] in target else ""
         if stage == "translate_section" and previous and previous[-1] not in pending[n - 1]:
             context = ""
-        result = translate.translate_page(n, pending[n], page_terms[n], context, paper["title"])
+        result = translate.translate_page(n, pending[n], page_terms[n], context, paper["title"], adjacent)
         requested = {b["id"] for b in pending[n]}
         updates = {item["id"]: item for item in result["blocks"] if item["id"] in requested}
         page = []
@@ -578,6 +596,12 @@ def process_paper(paper_id, pdf_path, pages=None, *, do_summary=True, do_compone
         if (store.team and mode == "full" and not section_start and not review_only
                 and pages in (None, "all") and not job["errors"]):
             store.team.mark_complete(pdf_path)
+            if do_components and store.team.extractions:
+                try:
+                    token = (Path(pdf_path).parent / "document-id").read_text()
+                    store.team.extractions.enqueue({paper_id: token})
+                except Exception:
+                    logging.exception("无法排队提取组件，可从组件库补提取")
     except Exception as exc:
         action = "补译" if section_start else "处理论文"
         emit("error", 0, 1, f"{action}失败：{exc}")

@@ -109,7 +109,7 @@ function buildSettings() {
   if (sessionStorage.getItem("yanxi-profile-saved")) {
     sessionStorage.removeItem("yanxi-profile-saved");
     status.textContent = "已保存到本机";
-    $(".profile-intro").textContent = "设置已保存。前往科研前沿更新选文，或回到阅读工作台导入论文。";
+    $(".profile-intro").textContent = "设置已保存。前往科研前沿更新选文，或前往论文库导入论文。";
   }
 }
 if (current) buildSettings();

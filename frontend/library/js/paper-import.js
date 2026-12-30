@@ -5,6 +5,20 @@ export function readingChoicesUrl(id) {
   return "#source?" + new URLSearchParams({paper:id, mode:"reading", reading_section:"sec-summary"});
 }
 
+// A stale search card must never downgrade a paper marked in another window.
+export async function joinReading(id, {notify = true} = {}) {
+  const response = await localFetch("/api/library/papers/" + encodeURIComponent(id) + "/status", {
+    method:"PATCH", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({status:"to_read", expected:"unread"}),
+  });
+  const saved = await response.json().catch(() => null);
+  if (!response.ok || saved?.id !== id || !["to_read", "skimmed", "deep_read"].includes(saved.status)) {
+    throw Object.assign(Error(saved?.error?.message || "未能加入阅读工作台，请刷新后重试。"), {code:saved?.error?.code});
+  }
+  if (notify) window.dispatchEvent(new CustomEvent("paper-membership-changed", {detail:{paper:id, mark:saved.status}}));
+  return saved;
+}
+
 // Only the most recent explicit import may take the user to its paper. Polling
 // resumed after a reload or a redraw never creates a navigation request.
 let lastImport = 0;
@@ -51,7 +65,8 @@ export async function waitForTask(response, report, isCurrent = () => true) {
   while (isCurrent()) {
     if (task.status === "succeeded") return task.result;
     if (task.status === "failed" || task.status === "cancelled") {
-      throw new Error(task.error?.message || task.error || task.message || "后台任务未完成，请重试。");
+      throw Object.assign(new Error(task.error?.message || task.error || task.message || "后台任务未完成，请重试。"),
+        {code:task.error?.code});
     }
     report(task.message || (task.status === "queued" ? "等待处理…" : "正在处理…"), task.progress);
     await new Promise(resolve => setTimeout(resolve, 550));
@@ -60,26 +75,30 @@ export async function waitForTask(response, report, isCurrent = () => true) {
   return null;
 }
 
-// Share a single poller even when the graph, filters or a dialog redraw a row
-// before the initial POST has returned. After a reload the API supplies fetch_task.
+// A transfer to the library and one to the reader have different final actions.
+// Reconnect only to a poller that owns the same requested destination.
 const downloads = new Map();
-export function fetching(paper) {
-  return Boolean(paper.fetch_task || downloads.has(paper.id));
+export function fetchingDestination(paper) {
+  if (paper.fetch_task) return paper.fetch_task.destination || "library";
+  return ["library","reading"].find(dest => downloads.has(dest + ":" + paper.id));
 }
 
-export async function fetchPaper(paper, report, isCurrent = () => true) {
-  let job = downloads.get(paper.id);
+export async function fetchPaper(paper, report, destination, isCurrent = () => true) {
+  const key = destination + ":" + paper.id;
+  let job = downloads.get(key);
   if (!job) {
     job = {listeners:new Set()};
-    downloads.set(paper.id, job);
-    const start = paper.fetch_task || request("/api/library/papers/" + encodeURIComponent(paper.id) + "/fetch", {});
+    downloads.set(key, job);
+    const resume = paper.fetch_task && (paper.fetch_task.destination || "library") === destination;
+    const start = resume ? paper.fetch_task
+      : request("/api/library/papers/" + encodeURIComponent(paper.id) + "/fetch", {destination});
     job.result = Promise.resolve(start).then(task => {
       if (task.paper_id) return task;
       return waitForTask(task, (message, progress) => {
         job.latest = [message, progress];
         for (const listener of job.listeners) listener(message, progress);
       });
-    }).finally(() => downloads.delete(paper.id));
+    }).finally(() => downloads.delete(key));
   }
   const update = (...args) => {
     if (isCurrent()) report(...args);
@@ -95,12 +114,12 @@ export async function fetchPaper(paper, report, isCurrent = () => true) {
     return result;
   } finally {
     job.listeners.delete(update);
-    delete paper.fetch_task;
+    if ((paper.fetch_task?.destination || "library") === destination) delete paper.fetch_task;
   }
 }
 
-export async function uploadPDF(file, paperId, {batch = false} = {}) {
-  const query = new URLSearchParams({filename: file.name});
+export async function uploadPDF(file, paperId, {batch = false, destination = "reading"} = {}) {
+  const query = new URLSearchParams({filename:file.name, destination});
   if (paperId) query.set("paper_id", paperId);
   const endpoint = batch ? "/api/library/import/batch" : "/api/library/import";
   const response = await localFetch(endpoint + "?" + query, {
@@ -114,13 +133,13 @@ export async function uploadPDF(file, paperId, {batch = false} = {}) {
 }
 
 const batchMessages = {
-  imported: "已加入论文库和阅读工作台。",
-  duplicate: "与库中 PDF 内容相同，已跳过。",
-  restored: "已恢复到论文库和阅读工作台。",
+  imported: "已保存全文。",
+  duplicate: "已复用相同 PDF。",
+  restored: "已恢复原记录。",
   conflict: "同一论文已有不同版本，已保留库中原件。",
 };
 
-export async function importPDFBatch(files, onUpdate, shouldStop = () => false) {
+export async function importPDFBatch(files, onUpdate, shouldStop = () => false, destination = "library") {
   const results = [];
   for (const [index, file] of Array.from(files).entries()) {
     // An accepted job persists independently. Finish tracking it before stopping.
@@ -135,13 +154,14 @@ export async function importPDFBatch(files, onUpdate, shouldStop = () => false) 
         throw new Error("PDF 文件为空或超过 50 MiB 上限。");
       }
       report("正在上传…");
-      const task = await uploadPDF(file, null, {batch: true});
+      const task = await uploadPDF(file, null, {batch:true, destination});
       const result = await waitForTask(task, report);
       const status = result?.import_status;
       if (!result?.paper_id || !Object.hasOwn(batchMessages, status)) {
         throw new Error("未收到导入结果，请检查论文库后重试。");
       }
-      outcome = {index, file, status, message: batchMessages[status], paperId: result.paper_id};
+      const location = status === "conflict" ? "" : result.status === "unread" ? " 已在论文库。" : " 已在阅读工作台。";
+      outcome = {index, file, status, message:batchMessages[status] + location, paperId:result.paper_id, mark:result.status};
     } catch (error) {
       outcome = {index, file, status: "failed", message: error.message || "导入失败。", paperId: null};
     }
@@ -151,7 +171,7 @@ export async function importPDFBatch(files, onUpdate, shouldStop = () => false) 
   return results;
 }
 
-export function pdfImportButton({label, paperId, isCurrent = () => true, start, done, failed}) {
+export function pdfImportButton({label, paperId, destination = "reading", isCurrent = () => true, start, done, failed}) {
   const root = el("div", "paper-import");
   const choose = button(label, "reader-action");
   const input = el("input");
@@ -167,12 +187,12 @@ export function pdfImportButton({label, paperId, isCurrent = () => true, start, 
     const report = start();
     try {
       report("正在上传 " + file.name + "…");
-      const data = await uploadPDF(file, paperId);
+      const data = await uploadPDF(file, paperId, {destination});
       if (!isCurrent()) return;
       const result = data.paper_id ? data : await waitForTask(data, report, isCurrent);
       if (!isCurrent()) return;
       if (!result?.paper_id) throw new Error("PDF 已处理，但未返回论文编号，请重试。");
-      done(result);
+      await done(result);
     } catch (error) {
       if (isCurrent()) failed(error);
     } finally {

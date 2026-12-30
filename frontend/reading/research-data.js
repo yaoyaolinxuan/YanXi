@@ -83,7 +83,8 @@ function build(paper, data) {
 export async function getEvidence(paper) {
   if (Array.isArray(paper.blocks)) return build(paper, paper);
   if (!paper.id || globalThis.location?.protocol === "file:") return build(paper, {});
-  const token = JSON.stringify([paper.id, paper.block_count, paper.has_fulltext]);
+  const token = JSON.stringify([paper.id, paper.block_count, paper.has_fulltext,
+    paper.component_extraction?.status, paper.component_extraction?.count]);
   if (!cache.has(token)) {
     const request = paper.block_count > 0 || (paper.block_count == null && paper.has_fulltext === true)
       ? read("/api/reading/papers/" + encodeURIComponent(paper.id))

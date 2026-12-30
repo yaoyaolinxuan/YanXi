@@ -50,6 +50,10 @@ def initialize(db):
             is_new INTEGER NOT NULL DEFAULT 0 CHECK(is_new=0),
             run_id TEXT CHECK(run_id IS NULL)
         )""")
+        con.execute("""CREATE TABLE IF NOT EXISTS reading_extractions (
+            paper_id TEXT NOT NULL REFERENCES papers(id) ON DELETE CASCADE, token TEXT NOT NULL,
+            status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', added INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(paper_id,token))""")
         con.execute("CREATE INDEX IF NOT EXISTS components_paper ON components(paper_id,canonical)")
         con.execute("""CREATE TABLE IF NOT EXISTS reading_component_sources (
             component_id TEXT PRIMARY KEY REFERENCES components(id) ON DELETE CASCADE,

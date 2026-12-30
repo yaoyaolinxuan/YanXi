@@ -47,6 +47,12 @@ class PaperCatalogTest(unittest.TestCase):
         self.assertIsNone(paper["year"])
         self.assertEqual(paper["venue"], "")
 
+    def test_existing_csv_keeps_reading_intent_and_new_entries_default_to_unread(self):
+        self.csv.write_text("title,status\nLegacy,reread\nNew,\nIn progress,skimmed\n", encoding="utf-8")
+        self.assertEqual(catalog.init_catalog(self.db), 3)
+        rows = {p["title"]: p["status"] for p in catalog.list_papers(self.db)}
+        self.assertEqual(rows, {"Legacy": "to_read", "New": "unread", "In progress": "skimmed"})
+
     def test_example_csv_is_valid(self):
         self.csv.write_bytes((catalog.ROOT / "config/papers.example.csv").read_bytes())
         self.assertEqual(catalog.init_catalog(self.db), 2)
@@ -68,6 +74,79 @@ class PaperCatalogTest(unittest.TestCase):
         catalog.delete_paper(self.db, pid)
         self.assertEqual(catalog.init_catalog(self.db), 1)
 
+    def test_legacy_upgrade_preserves_history_attachments_and_explicit_plans(self):
+        from backend.library import paper_store
+
+        self.csv.write_text("title,arxiv_id,status\nPlanned,2411.12345,to_read\n", encoding="utf-8")
+        digest = "a" * 64
+        folder = paper_store._storage(self.db) / digest
+        folder.mkdir(parents=True)
+        for filename in ("paper.pdf", "fulltext.json"):
+            (folder / filename).touch()
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.executescript("""
+                CREATE TABLE papers (
+                    id TEXT PRIMARY KEY, short_name TEXT, title TEXT, year INTEGER, venue TEXT,
+                    arxiv_id TEXT, doi TEXT, openreview_forum TEXT, openalex_id TEXT,
+                    status TEXT NOT NULL CHECK (status IN ('to_read','skimmed','deep_read','reread')),
+                    is_classic INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE paper_status_changes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, paper_id TEXT NOT NULL,
+                    old_status TEXT NOT NULL, new_status TEXT NOT NULL,
+                    changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+                CREATE TABLE saved_links (
+                    paper_id TEXT REFERENCES papers(id) ON DELETE CASCADE, note TEXT);
+            """ + paper_store.SCHEMA)
+            original = {"implicit":"to_read", "manual":"to_read", "reminder":"reread", "legacy":"reread",
+                        "attached":"to_read", "skim":"skimmed", "deep":"deep_read", "arxiv:2411.12345":"to_read"}
+            for n, (pid, mark) in enumerate(original.items(), 1):
+                db.execute("""INSERT INTO papers(rowid,id,title,short_name,venue,year,status)
+                              VALUES (?,?,'Example','Example','Test',2026,?)""", (n * 3, pid, mark))
+                db.execute("INSERT INTO saved_links VALUES (?,?)", (pid, "note:" + pid))
+            db.execute("INSERT INTO paper_documents VALUES (?,1)", (digest,))
+            db.execute("INSERT INTO paper_fulltext VALUES ('attached', ?, '{}')", (digest,))
+            db.execute("""INSERT INTO paper_status_changes(paper_id,old_status,new_status)
+                          VALUES ('manual','deep_read','to_read'), ('reminder','deep_read','reread')""")
+            ids = dict(db.execute("SELECT id, rowid FROM papers"))
+
+        for _ in range(2):
+            self.assertEqual(catalog.init_catalog(self.db), len(original))
+            with closing(sqlite3.connect(self.db)) as db:
+                self.assertEqual(dict(db.execute("SELECT id,rowid FROM papers")), ids)
+                self.assertEqual(dict(db.execute("SELECT id,status FROM papers")),
+                                 dict(original, implicit="unread", reminder="deep_read", legacy="to_read"))
+                self.assertEqual(dict(db.execute("SELECT * FROM saved_links")),
+                                 {pid: "note:" + pid for pid in original})
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM paper_status_changes").fetchone()[0], 4)
+                self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute("UPDATE papers SET status='reread'")
+
+    def test_trash_and_manual_changes_outrank_pending_or_repeated_imports(self):
+        pid = "arxiv:2411.12345"
+        self.csv.write_text("title,arxiv_id\nSample,2411.12345\n", encoding="utf-8")
+        catalog.init_catalog(self.db)
+        with closing(catalog._connect(self.db)) as db:
+            self.assertEqual(catalog.status_revision(db, pid), 0)
+            catalog.set_trashed(self.db, pid, True)
+            with self.assertRaises(catalog.CatalogProblem) as error:
+                catalog.set_paper_status(self.db, pid, "deep_read")
+            self.assertEqual(error.exception.code, "in_trash")
+            catalog.set_trashed(self.db, pid, False)
+            with db:
+                self.assertEqual(catalog.join_workbench(db, pid, expected_revision=0), "unread")
+                self.assertEqual(catalog.join_workbench(db, pid), "to_read")
+                latest = catalog.status_revision(db, pid)
+            catalog.set_paper_status(self.db, pid, "unread")
+            with db:
+                self.assertEqual(catalog.join_workbench(db, pid, expected_revision=latest), "unread")
+            catalog.set_paper_status(self.db, pid, "deep_read")
+            saved = catalog.set_paper_status(self.db, pid, "to_read", expected="unread")
+            self.assertEqual(saved["status"], "deep_read")
+            with db:
+                self.assertEqual(catalog.join_workbench(db, pid), "deep_read")
+
     def test_bad_csv_reports_line_and_is_atomic(self):
         catalog.init_catalog(self.db)
         for row in ("Missing year,xx,,", "Invalid status,,read,", "Bad DOI,,,xyz", ",2025,,"):
@@ -81,14 +160,14 @@ class PaperCatalogTest(unittest.TestCase):
         self.csv.write_text("title,openalex_id\nExcavation,W22", encoding="utf-8")
         catalog.init_catalog(self.db)
         pid = "openalex:W22"
-        for invalid in ("done", None, []):
+        for invalid in ("done", "reread", None, []):
             with self.assertRaises(catalog.CatalogProblem):
                 catalog.set_paper_status(self.db, pid, invalid)
-        for status in ("skimmed", "skimmed", "reread"):
+        for status in ("skimmed", "skimmed", "deep_read"):
             catalog.set_paper_status(self.db, pid, status)
         with closing(sqlite3.connect(self.db)) as conn:
             rows = conn.execute("SELECT old_status,new_status FROM paper_status_changes ORDER BY id").fetchall()
-        self.assertEqual(rows, [("to_read", "skimmed"), ("skimmed", "reread")])
+        self.assertEqual(rows, [("unread", "skimmed"), ("skimmed", "deep_read")])
 
     def test_crud_deduplicates_versions_and_protects_dependencies(self):
         catalog.init_catalog(self.db)
@@ -100,9 +179,9 @@ class PaperCatalogTest(unittest.TestCase):
             status, paper = catalog.upsert_paper(self.db, dict(
                 identity, short_name="Local", title="First Upload", venue="Journal", year=2025))
             self.assertEqual((status, paper["id"]), (201, pid))
-            catalog.set_paper_status(self.db, pid, "reread")
+            catalog.set_paper_status(self.db, pid, "deep_read")
             status, paper = catalog.upsert_paper(self.db, {"id": pid, "title": "Revised"})
-            self.assertEqual((status, paper["status"]), (200, "reread"))
+            self.assertEqual((status, paper["status"]), (200, "deep_read"))
         with closing(sqlite3.connect(self.db)) as conn, conn:
             conn.execute("CREATE TABLE components (paper_id TEXT)")
             conn.execute("INSERT INTO components VALUES (?)", (pid,))
@@ -118,7 +197,7 @@ class PaperCatalogTest(unittest.TestCase):
         for pid in (first, second):
             catalog.upsert_paper(self.db, dict(id=pid, title="Example", short_name="Sample",
                                                year=2024, venue="Test"))
-        catalog.set_paper_status(self.db, first, "reread")
+        catalog.set_paper_status(self.db, first, "deep_read")
         catalog.set_trashed(self.db, first, True)
         stamp = catalog.get_paper(self.db, first)["trashed_at"]
         self.assertTrue(stamp.endswith("Z"))
@@ -134,7 +213,7 @@ class PaperCatalogTest(unittest.TestCase):
             catalog.set_trashed(self.db, first, False)
         paper, = catalog.list_papers(self.db, query=first)
         self.assertFalse(paper["is_trashed"])
-        self.assertEqual(paper["status"], "reread")
+        self.assertEqual(paper["status"], "deep_read")
         with self.assertRaises(catalog.CatalogProblem) as caught:
             catalog.set_trashed(self.db, "arxiv:9999.99999", True)
         self.assertEqual(caught.exception.status, 404)

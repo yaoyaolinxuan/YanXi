@@ -69,7 +69,7 @@ def offline(monkeypatch):
 def test_first_page_is_published_before_other_pages(workspace, offline, monkeypatch):
     path = workspace / "paper.pdf"
     path.write_bytes(pdf_bytes("First page", "Page two", "Page three"))
-    store.set_status(PAPER, "reread")
+    store.set_status(PAPER, "unread")
     cut, trans = segment.segment_page, translate.translate_page
     rendezvous = Event()
     page_two_started = Event()
@@ -100,7 +100,7 @@ def test_first_page_is_published_before_other_pages(workspace, offline, monkeypa
     assert [e["done"] for e in events if e["stage"] == "segment"] == [0, 1, 2, 3]
     assert [e["done"] for e in events if e["stage"] == "translate"] == [0, 1, 2, 3]
     assert events[-1]["stage"] == "done"
-    assert store.get_paper(PAPER)["status"] == "reread"
+    assert store.get_paper(PAPER)["status"] == "unread"
     assert store.get_blocks(PAPER) == json.loads((workspace / "blocks.json").read_text())
     assert len(store.get_summary(PAPER)["items"]) == 5
     assert len(store.list_components(PAPER)) == 2
@@ -244,7 +244,11 @@ def test_deferred_translation_on_mixed_page_and_partial_retry(workspace, offline
         def request(start):
             return client.post(url + "/translate-section", json={"start_id": start})
 
-        assert client.get(url).json()["deferred_sections"] == [refs, extra]
+        initial = client.get(url).json()
+        assert initial["deferred_sections"] == [refs, extra]
+        scope = initial["translation_scope"]
+        assert scope["total_pages"] == 4 and scope["body_pages"] == [1, 2, 3]
+        assert scope["body_pending_pages"] == [] and scope["section_count"] == 2
         assert request("p3-b1").status_code == 409
         assert request("p3-b5").status_code == 409
         assert request("../path").status_code == 422
@@ -273,6 +277,7 @@ def test_deferred_translation_on_mixed_page_and_partial_retry(workspace, offline
         wait_done(client, PAPER)
         assert calls[-1] == ["p3-b2", "p3-b3"]
         assert client.get(url).json()["deferred_sections"] == []
+        assert client.get(url).json()["translation_scope"] == scope
         assert store.get_summary(PAPER) == saved_summary and qa_cache.read_text() == "keep"
     after = store.get_blocks(PAPER)
     assert all(b["zh"] for b in after) and after[:3] == before[:3]
@@ -281,6 +286,53 @@ def test_deferred_translation_on_mixed_page_and_partial_retry(workspace, offline
     calls.clear()
     assert not pipeline.process_paper(PAPER, path, do_review=False)["errors"]
     assert calls == [] and store.get_blocks(PAPER) == after
+
+
+def test_sentence_split_by_figure_keeps_both_contexts_and_source_ids(workspace, offline, monkeypatch):
+    # GELU, pp. 5–6. The figure comes first in the next page's reading order.
+    def row(page, index, kind, en):
+        return {"paper_id": PAPER, "id": f"p{page}-b{index}", "kind": kind, "page": page,
+                "en": en, "zh": "", "notes": [], "bbox": [10, 80, 322, 114], "img": ""}
+
+    left = row(5, 8, "text", "Recall that ReLU = max(x, 0) = x1(x > 0) (where")
+    figure = row(6, 1, "figure", "Figure 7. Relative performance of the models.")
+    right = row(6, 2, "text", "1 is the indicator function), while the GELU uses a CDF.")
+    refs = row(7, 1, "title", "References")
+    by_page = {5: [left], 6: [figure, right], 7: [refs]}
+    body = {left["id"], figure["id"], right["id"]}
+    initial = pipeline.translation_scope(pipeline._all_blocks(by_page), 10)
+    assert initial["body_pending_pages"] == [5, 6]
+    assert initial["continuations"] == [{"from_id": "p5-b8", "to_id": "p6-b2"}]
+    prompts = []
+
+    def call(prompt, schema, **kwargs):
+        inputs = json.loads(prompt.splitlines()[-1])
+        assert "References" not in json.dumps(inputs)
+        prompts.append(inputs)
+        return {"blocks": [dict(id=b["id"], zh="译文 " + b["id"], notes=[]) for b in inputs["blocks"]]}
+
+    def emit(stage, done, total, message):
+        assert stage != "error", message
+
+    monkeypatch.setattr(translate, "call_json", call)
+    pipeline._translate_pages(store.get_paper(PAPER), workspace, by_page, body, [], emit)
+    assert [p["continuations"] for p in prompts] == [
+        {"p5-b8": {"next": right["en"]}}, {"p6-b2": {"previous": left["en"]}}]
+    rows = store.get_blocks(PAPER)
+    assert [b["id"] for b in rows] == ["p5-b8", "p6-b1", "p6-b2", "p7-b1"]
+    assert [b["zh"] for b in rows] == ["译文 p5-b8", "译文 p6-b1", "译文 p6-b2", ""]
+    assert rows == json.loads((workspace / "blocks.json").read_text())
+    for row in rows[:3]:
+        cached = translate.read_page_cache(workspace / "tr" / f'p{row["page"]}.json')
+        assert cached[row["id"]] == translate._translation_item(row)
+    assert pipeline.translation_scope(rows, 10) == {**initial, "body_pending_pages": []}
+    # A partial retry still needs the other half, but must not retranslate it.
+    by_page[6][1]["zh"] = ""
+    by_page[5][0]["zh"] = "已校对的左半句"
+    pipeline._translate_pages(store.get_paper(PAPER), workspace, by_page, body, [], emit)
+    assert len(prompts) == 3 and prompts[-1]["continuations"] == prompts[1]["continuations"]
+    assert [b["id"] for b in prompts[-1]["blocks"]] == ["p6-b2"]
+    assert store.get_blocks(PAPER)[0]["zh"] == "已校对的左半句"
 
 
 def test_explicit_all_completes_partially_cached_page(workspace, offline):

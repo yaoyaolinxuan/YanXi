@@ -35,6 +35,8 @@ class ComponentTests(unittest.TestCase):
         with patch.object(components, "get_profile", return_value={"component_tags": ["社区研究"]}):
             self.assertIn("社区研究", components.tags())
             self.assertIn("资料采集", components.tags())
+            self.assertIn("激活函数", components.tags())
+            self.assertIn("正则化", components.tags())
             status, card = components.save(self.db, self.card)
         self.assertEqual(status, 201)
         self.assertEqual(card["paper_url"], "https://doi.org/10.1234/example")

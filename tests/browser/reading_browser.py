@@ -17,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from backend.reading import pipeline, qa, segment, store, team
 import pymupdf
-from backend.library import paper_store
+from backend.library import init_catalog, paper_store, discovery
+from backend.shared import profile
 from backend.shared import jobs
 from backend.workbench import create_app
 
@@ -25,14 +26,15 @@ QUESTION = "Which passage is this?"
 
 
 
-def prepare_offline(paper_id, pdf, prepare):
+def prepare_offline(paper_id, pdf, prepare, mode=None):
     """Use a real page and its crops, and prefill the answer cache so no model is needed."""
     prepare(False)
-    blocks = segment.segment_page(pdf, paper_id, 8, no_llm=True)
+    blocks = [b for n in range(1,9) for b in segment.segment_page(pdf, paper_id, n, no_llm=True)]
     for block in blocks:
         block["zh"] = "本页描述项目取材范围。"
     store.replace_blocks(paper_id, blocks)
-    evidence = next(block for block in blocks if block["kind"] == "text")
+    evidence = next(block for block in blocks if block["page"] == 8 and block["kind"] == "text")
+    store.set_summary(paper_id, {"paper_id":paper_id, "items":[{"field":"method", "text":"按街区整理访谈资料", "sources":[evidence["id"]]}]})
     answer = {"answer": evidence["en"], "sources": [evidence["id"]]}
     model = team.models.effective("reading")
     key = qa.cache_key(store.get_blocks(paper_id), QUESTION)
@@ -59,12 +61,30 @@ def local_workbench(database):
             assert not worker.is_alive(), "Local workbench did not stop"
 
 
+@contextmanager
+def offline_workbench(database):
+    # A fresh public profile, with no private catalog, preferences or model calls.
+    root = Path(database).parent
+    (root / "default.json").write_text("{}", encoding="utf-8")
+    with (patch.object(profile, "CONFIG", root),
+          patch.object(init_catalog, "SEED_CSV", root / "papers.csv"),
+          patch.object(init_catalog, "load_cache", return_value={}),
+          patch.object(discovery, "RECOMMENDATIONS", root / "recommendations.json"),
+          patch("backend.shared.codex_models.CodexCLI.status", return_value=(None, False)),
+          patch("backend.shared.codex_models.CodexCLI.complete", side_effect=AssertionError("Unexpected model call")) as model,
+          patch("backend.reading.review_fetch._get", side_effect=AssertionError("Unexpected OpenReview request")) as reviews):
+        with local_workbench(database) as base:
+            yield base
+        model.assert_not_called()
+        reviews.assert_not_called()
+
+
 def prepare_library(database):
     with pymupdf.open() as doc:
         doc.set_metadata({"title": "Oral History and Archives"})
         for i in range(1, 9):
             doc.new_page().insert_text((60, 120), f"Our archive contains interviews from district {i}.")
-        task = paper_store.enqueue_import(database, doc.tobytes(), filename="Archives.pdf")
+        task = paper_store.enqueue_import(database, doc.tobytes(), filename="Archives.pdf", destination="library")
     wait(lambda: jobs.get_task(database, task["id"])["status"] == "succeeded")
 
 
@@ -85,6 +105,7 @@ def check_research_card(tab):
     tab.when(f"!reading('{dialog}')")
 
     def select_option(label):
+        tab.eval("if(!reading('.desk-display').open) reading('.desk-display summary').click()")
         tab.eval("[...reading('.research-bar').querySelectorAll('button')]"
                  f".find(b => b.textContent.trim() === '{label}').click()")
 
@@ -108,9 +129,13 @@ def check_reader(tab, base):
     tab.cmd("Page.navigate", url=base + "/#source?mode=reading")
     tab.when("document.querySelector('#deep-reader iframe')")
     tab.eval("window.reading = selector => document.querySelector('#deep-reader iframe')?.contentDocument?.querySelector(selector)")
+    tab.when("reading('#view-papers span')?.textContent==='0'")
+    tab.click("#from-library")
+    tab.click("#membership-list input")
+    tab.click("#paper-membership [data-save]")
     tab.when("reading('#paper-list .paper-link')?.textContent.includes('Archives')")
     tab.eval("reading('body').ownerDocument.defaultView.YanXiProfile={name:'口述史',keywords:['history']}")
-    tab.eval("reading('.research-bar button:last-child').click()")
+    tab.eval("reading('.desk-display summary').click(); reading('.research-bar button:last-child').click()")
     check_research_card(tab)
     # No field-specific bonus. A placeholder or a wrong reference never counts as a finding.
     assert tab.eval("""(async () => {
@@ -166,7 +191,7 @@ def main():
         root = Path(directory)
         with (patch.object(pipeline, "start_upload", prepare_offline),
               patch("backend.shared.codex_models.WorkbenchModels.reading", side_effect=AssertionError("离线验收应复用模型缓存")),
-              local_workbench(root / "test.sqlite3") as base):
+              offline_workbench(root / "test.sqlite3") as base):
             prepare_library(root / "test.sqlite3")
             with browser(base, root / "downloads") as tab:
                 check_reader(tab, base)

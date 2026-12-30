@@ -2,9 +2,8 @@ import {mountMultiSearch, sourceNames} from "./multi-search.js";
 import {mountReferenceManager} from "./reference-manager.js";
 import {paperUrl} from "./discovery.js";
 import {api, element, safeLink} from "./library.js";
-import {localFetch} from "./local-api.js";
 import {request} from "./reader.js";
-import {beginImport, fetchPaper, importPDFBatch, readingChoicesUrl, taskProgress} from "./paper-import.js";
+import {beginImport, fetchPaper, importPDFBatch, joinReading, pdfImportButton, readingChoicesUrl, taskProgress} from "./paper-import.js";
 
 const $ = selector => document.querySelector(selector);
 const endpoint = "/api/library/arxiv";
@@ -21,19 +20,6 @@ function choicesAction(id) {
   link.href = readingChoicesUrl(id);
   link.onclick = () => link.closest("dialog")?.close();
   return link;
-}
-
-async function download(item) {
-  const response = await localFetch(endpoint + "/pdf?" + new URLSearchParams({id:item.arxiv_id}));
-  if (!response.ok) {
-    const data = await response.json().catch(() => null);
-    throw Error(data?.error?.message || "下载失败，请重试。");
-  }
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(await response.blob());
-  link.download = item.arxiv_id.replaceAll("/", "-") + ".pdf";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
 
 function resultCard(item, changed, provider) {
@@ -97,61 +83,69 @@ function resultCard(item, changed, provider) {
       const payload = item.token ? {token:item.token} : {id:item.id};
       if (restore) payload.restore = true;
       const paper = await request("/api/library/" + (item.token ? "references/save" : provider), payload);
-      item.personal_id = paper.id;
-      item.in_trash = false;
-      item.has_fulltext = Boolean(paper.has_fulltext);
+      Object.assign(item, {personal_id:paper.id, in_trash:false, has_fulltext:Boolean(paper.has_fulltext), status:paper.status});
       if (paper.save_status === "existing") {
         note.textContent = "这篇论文已在论文库中，无需重复保存。";
       } else if (paper.save_status === "restored") {
-        note.textContent = "已恢复原记录。" + (item.has_fulltext ? "本机全文已回到阅读工作台。" : "");
+        note.textContent = "已恢复原记录和阅读状态。";
       } else {
-        note.textContent = "题录已保存到论文库。导入全文后才会出现在阅读工作台。";
+        note.textContent = "题录已保存到论文库，标为未读。";
       }
       changed(item.has_fulltext ? [paper.id] : []);
     }
-    if (metadata) {
-      if (item.ambiguous) {
-        actions.append(element("span", "有多条记录匹配编号，请先核对论文库。"));
-      } else if (item.in_trash && item.title) {
-        action("从回收站恢复", () => save(true), "", "恢复原有题录、全文和个人阅读标记");
-      } else if (item.personal_id && !item.in_trash) {
-        actions.append(element("span", item.personal_id === item.id ? "已加入论文库" : "相同编号的论文已入库"),
-                       paperAction(item.personal_id, false));
-        if (item.has_fulltext) actions.append(paperAction(item.personal_id), choicesAction(item.personal_id));
-      } else if (item.title) {
-        action("保存题录到论文库", save, "primary", "将题录和摘要加入论文库，不下载 PDF");
+    async function join() {
+      const saved = await joinReading(item.personal_id);
+      item.status = saved.status;
+      note.textContent = item.has_fulltext ? "已加入阅读工作台，使用已保存的全文。" : "已加入阅读工作台，可稍后补充全文。";
+      changed();
+    }
+    async function download(destination) {
+      const dialog = article.closest("dialog");
+      const follow = beginImport(dialog);
+      if (!item.personal_id) await save();
+      try {
+        note.textContent = "";
+        progress.update("正在下载并校验全文…");
+        const result = await fetchPaper({id:item.personal_id}, progress.update, destination);
+        item.has_fulltext = true;
+        item.status = result.status;
+        const inReading = item.status !== "unread";
+        note.textContent = inReading ? "已保存全文，可在阅读工作台查看。" : "已保存全文到论文库，标为未读。";
+        const showChoices = destination === "reading" && inReading && article.isConnected && follow();
+        if (showChoices) dialog.close();
+        changed([item.personal_id], showChoices);
+      } catch (error) {
+        if (error.code === "in_trash") throw error;
+        throw Error("题录已保留，下载失败。" + error.message);
+      } finally {
+        progress.hide();
       }
+    }
+    if (item.ambiguous) {
+      actions.append(element("span", "有多条记录匹配编号，请先核对论文库。"));
       return;
     }
     if (item.in_trash) {
-      action("从回收站恢复", () => save(true), "primary", "恢复到论文库，已有全文的论文也会回到阅读工作台");
-    } else if (item.has_fulltext) {
-      actions.append(element("span", "本机全文 · 已加入阅读工作台"), paperAction(item.personal_id), choicesAction(item.personal_id), paperAction(item.personal_id, false));
-    } else {
-      action("下载全文到工作台", async () => {
-        const dialog = article.closest("dialog");
-        const follow = beginImport(dialog);
-        if (!item.personal_id) await save();
-        try {
-          if (!item.has_fulltext) {
-            note.textContent = "";
-            progress.update("正在下载全文并导入工作台…");
-            await fetchPaper({id:item.personal_id}, progress.update);
-            item.has_fulltext = true;
-          }
-          note.textContent = "全文已加入阅读工作台，可阅读原文或选择处理方式。";
-          const showChoices = article.isConnected && follow();
-          if (showChoices) dialog.close();
-          changed([item.personal_id], showChoices);
-        } catch (error) {
-          if (error.code === "in_trash") throw error;
-          throw Error("下载失败。" + error.message);
-        } finally {
-          progress.hide();
-        }
-      }, "primary", "下载后可选仅摘要、仅翻译或精读，不会自动处理");
-      if (!item.personal_id) action("保存题录到论文库", save, "", "仅保存题录，不下载 PDF，不加入阅读工作台");
-      else actions.append(element("span", "已加入论文库 · 仅题录"), paperAction(item.personal_id, false));
+      action("从回收站恢复", () => save(true), "primary", "恢复原有题录、全文和个人阅读标记");
+      return;
+    }
+    const inReading = item.personal_id && item.status && item.status !== "unread";
+    // Crossref can also resolve an arXiv DOI to a verified preprint number.
+    if ((!metadata || (item.token && item.arxiv_id)) && !item.has_fulltext) {
+      if (inReading) {
+        action("下载全文", () => download("library"), "primary", "补齐全文，保留阅读状态");
+      } else {
+        action("下载到论文库", () => download("library"), "primary", "保存题录和全文，新论文标为未读");
+        action("下载并加入工作台", () => download("reading"), "", "先入论文库，下载成功后加入工作台并标为待读");
+      }
+    }
+    if (item.personal_id) {
+      actions.append(element("span", inReading ? "已在阅读工作台" : "已加入论文库"));
+      if (!inReading) action("加入阅读工作台", join, "", item.has_fulltext ? "直接加入，无需重新下载" : "先标为待读，稍后补充全文");
+      if (item.has_fulltext) actions.append(paperAction(item.personal_id), choicesAction(item.personal_id));
+      actions.append(paperAction(item.personal_id, false));
+    } else if (item.title) {
+      action("保存题录到论文库", save, metadata ? "primary" : "", "仅保存题录和摘要，不下载 PDF");
     }
     if (item.can_enrich) action("补全题录", async () => {
       await api(endpoint, {id:item.id, enrich:true});
@@ -159,11 +153,6 @@ function resultCard(item, changed, provider) {
       note.textContent = "已补全缺失的题录信息。";
       changed();
     });
-    action("仅下载 PDF 到浏览器", async () => {
-      note.textContent = "正在下载 arXiv 原件…";
-      await download(item);
-      note.textContent = "请在浏览器的下载记录中查看 PDF。论文库和阅读工作台保持不变。";
-    }, "", "仅通过浏览器下载 PDF，不导入工作台");
   }
   buttons();
   return article;
@@ -244,7 +233,13 @@ function mountBatch(changed) {
   const notice = $("#batch-notice"), progress = $("#batch-progress");
   const pickers = dialog.querySelectorAll("[data-pick]");
   const launchers = document.querySelectorAll('[data-intake="batch"]');
-  const labels = {imported:"已导入", restored:"已恢复", duplicate:"已跳过", conflict:"版本冲突", failed:"失败"};
+  const labels = {imported:"已导入", restored:"已恢复", duplicate:"已复用", conflict:"版本冲突", failed:"失败"};
+  const destination = element("select");
+  destination.id = "batch-destination";
+  destination.append(new Option("论文库（新论文未读）", "library"), new Option("阅读工作台（新论文待读）", "reading"));
+  const label = element("label", "导入到 ");
+  label.append(destination);
+  dialog.querySelector(".batch-controls").prepend(label);
   let files = [], stopping = false;
   for (const picker of pickers) {
     const input = document.getElementById(picker.dataset.pick);
@@ -270,14 +265,14 @@ function mountBatch(changed) {
   start.onclick = async () => {
     if (!files.length || start.disabled) return;
     stopping = false;
-    start.disabled = true;
+    destination.disabled = start.disabled = true;
     stop.hidden = stop.disabled = false;
     for (const b of pickers) b.disabled = true;
     const total = files.length;
     Object.assign(progress, {value:0, max:total, hidden:false});
     const counts = {};
     const saved = new Set();
-    function update({index,status,message,paperId}) {
+    function update({index,status,message,paperId,mark}) {
       const row = list.children[index];
       row.dataset.status = status;
       row.querySelector("small").textContent = message;
@@ -290,11 +285,11 @@ function mountBatch(changed) {
       counts[status] = (counts[status] || 0) + 1;
       if (paperId && status !== "conflict") {
         saved.add(paperId);
-        row.append(paperAction(paperId), choicesAction(paperId));
+        row.append(paperAction(paperId), mark === "unread" ? paperAction(paperId, false) : choicesAction(paperId));
       }
     }
     try {
-      await importPDFBatch(files, update, () => stopping);
+      await importPDFBatch(files, update, () => stopping, destination.value);
       const done = progress.value;
       for (let i=done; i<total; ++i) list.children[i].querySelector("small").textContent = "未导入";
       notice.textContent = (done === total ? "已完成" : "已停止") + " · " +
@@ -302,24 +297,44 @@ function mountBatch(changed) {
         (done < total ? " · 未导入 " + (total - done) : "");
     } finally {
       files = [];
+      destination.disabled = false;
       stop.hidden = true;
       for (const b of launchers) b.textContent = "批量导入";
       for (const b of pickers) b.disabled = false;
       if (saved.size) changed([...saved]);
     }
   };
+  return () => {
+    if (!destination.disabled) destination.value = "library";
+  };
 }
 
 export function mountIntake(changed) {
+  const progress = taskProgress();
+  $("#catalog-upload-progress").append(progress.root);
+  $("#catalog-import").append(pdfImportButton({
+    label:"导入 PDF", destination:"library",
+    start() {
+      $("#catalog-saved").hidden = true;
+      return progress.update;
+    },
+    done(result) {
+      progress.hide();
+      const note=$("#catalog-saved");
+      note.replaceChildren("全文已保存到论文库。",paperAction(result.paper_id,false));
+      note.hidden=false;
+      changed([result.paper_id]);
+    },
+    failed:progress.error,
+  }));
   mountMultiSearch(resultCard, changed);
   mountReferenceManager(changed);
-  mountBatch(changed);
-  const refreshResults = {arxiv:mountSearch(changed, "arxiv"), pubmed:mountSearch(changed, "pubmed")};
+  const refreshResults = {batch:mountBatch(changed), arxiv:mountSearch(changed, "arxiv"), pubmed:mountSearch(changed, "pubmed")};
   for (const button of document.querySelectorAll("[data-intake]")) {
     const dialog = document.getElementById(button.dataset.intake + "-dialog");
     button.onclick = () => {
       dialog.showModal();
-      refreshResults[button.dataset.intake]?.();
+      refreshResults[button.dataset.intake]?.(button);
     };
     dialog.querySelector("[data-close]").onclick = () => dialog.close();
   }

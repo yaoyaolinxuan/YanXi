@@ -66,11 +66,13 @@ export function mountOverview(root, states) {
   let data, request, timer;
   let feed = "papers";
   // Reuse the same graph, grouping, search and expanded view as the paper catalogue.
-  const graph = mountPaperGraph(graphRoot, () => {}, "all");
+  const graph = mountPaperGraph(graphRoot, () => {}, "mine");
 
   function render() {
     for (const node of root.querySelectorAll("[data-count]")) {
-      node.textContent = data.counts[node.dataset.count];
+      node.textContent = node.dataset.count === "desk"
+        ? data.counts.to_read + data.counts.skimmed + data.counts.deep_read
+        : data.counts[node.dataset.count];
     }
     const jobs = data.counts.active_jobs;
     const ai = data.counts.ai_running;

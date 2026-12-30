@@ -70,6 +70,8 @@ def test_compat_upload_waits_for_explicit_prepare_even_on_repeat(bridge, monkeyp
     path = "/api/reading/papers/" + pid
     detail = client.get(path).json()
     assert detail["paper"]["has_fulltext"] and detail["paper"]["status"] == "to_read"
+    assert detail["translation_scope"]["total_pages"] == 1
+    assert detail["translation_scope"]["body_pages"] == []
     assert not any(detail["stages"].values())
     assert not detail["blocks"] and detail["summary"] is None and detail["reading_scope"] is None
     assert client.get(path + "/job").json()["started_at"] is None
@@ -127,8 +129,8 @@ def test_upload_canonical_id_state_clip_and_immutable_source(bridge):
     local_id = first["blocks"][0]["id"]
     assert client.post(path + "/status", json={"status": "deep_read"}).is_success
     assert init_catalog.get_paper(db, pid)["status"] == "deep_read"
-    init_catalog.set_paper_status(db, pid, "reread")
-    assert client.get(path).json()["paper"]["status"] == "reread"
+    init_catalog.set_paper_status(db, pid, "skimmed")
+    assert client.get(path).json()["paper"]["status"] == "skimmed"
     request = {"paper_id": pid, "block_id": local_id, "tags": ["联调"], "note": "来自 A"}
     card = client.post("/api/reading/materials", json=request).json()
     assert materials.material(db, card["id"])["note"] == "来自 A"
@@ -156,7 +158,7 @@ def test_upload_canonical_id_state_clip_and_immutable_source(bridge):
     original_id = hashlib.sha256(original).hexdigest()
     assert workspace.block_source(db, pid, shared_id)["source_url"].endswith(original_id + "/paper.pdf#page=1")
     assert "Original evidence" in workspace.block_source(db, pid, shared_id)["en"]
-    assert init_catalog.get_paper(db, pid)["status"] == "reread"
+    assert init_catalog.get_paper(db, pid)["status"] == "skimmed"
     assert components.search(db, paper_id=pid) == []
 
 
@@ -201,3 +203,74 @@ def test_local_paper_reuses_library_identity_and_new_paper_needs_preparation(bri
     assert detail.json()["blocks"] == []
     assert client.post("/api/reading/papers/" + pid + "/qa", json={"question": "依据？"}).status_code == 409
     assert client.post("/api/reading/papers/" + pid + "/prepare").status_code == 404
+
+
+def test_team_cache_upgrade_removes_shadow_marks_and_keeps_reader_artifacts(tmp_path):
+    from contextlib import closing
+    import sqlite3
+    db = tmp_path / "old.sqlite"
+    server.initialize_workspace(db)
+    pid = "arxiv:2401.99991"
+    init_catalog.upsert_paper(db, dict(id=pid, title="Archive", short_name="Study", venue="Journal", year=2024))
+    path = db.with_name(db.name + ".reading") / "data/app.db"
+    path.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(path)) as legacy, legacy:
+        legacy.executescript(store.SCHEMA.replace("'unread','to_read','skimmed','deep_read'",
+                                                  "'to_read','skimmed','deep_read','reread'"))
+        legacy.execute("INSERT INTO papers(id,title,status) VALUES (?, 'Cache', 'reread')", (pid,))
+        legacy.execute("INSERT INTO summaries VALUES (?, ?)", (pid, '[{"text":"preserved"}]'))
+    for _ in range(2):
+        team.init_team(db)
+        try:
+            with store._connection() as cache:
+                assert "status" not in [r["name"] for r in cache.execute("PRAGMA table_info(papers)")]
+                assert cache.execute("PRAGMA foreign_key_check").fetchall() == []
+            assert store.get_paper(pid)["status"] == "unread"
+            assert store.get_summary(pid)["items"] == [{"text": "preserved"}]
+            store.upsert_paper(dict(team.paper(pid), status="deep_read"))
+            assert init_catalog.get_paper(db, pid)["status"] == "unread"
+        finally:
+            team.close_team()
+
+
+def test_workbench_status_controls_both_reading_views_and_graph_even_without_pdf(bridge):
+    from types import SimpleNamespace
+    from backend.library import overview
+    client, db, _ = bridge
+    handler = SimpleNamespace(server=SimpleNamespace(db=db, reading_states=team.catalog_states))
+    pid = "arxiv:2401.99991"
+    api = "/api/reading/papers"
+
+    def select(kind):
+        return server.Handler.library_route(handler, "GET", "/api/library/" + kind, [kind],
+                                            {"scope": "reading"}, {})[1]
+
+    def check(expected):
+        rows = client.get(api + "?scope=reading").json()
+        assert {p["id"] for p in rows} == expected
+        assert {p["id"] for p in select("papers")["papers"]} == expected
+        assert {p["id"] for p in select("graph")["nodes"]} == expected
+        counts = overview.snapshot(db)["counts"]
+        assert sum(counts[mark] for mark in init_catalog.WORKBENCH_STATUSES) == len(expected)
+        assert counts["unread"] + len(expected) == counts["papers"]
+        return rows
+
+    check(set())
+    for mark in init_catalog.WORKBENCH_STATUSES:
+        assert client.post(f"{api}/{pid}/status", json={"status": mark}).is_success
+        row, = check({pid})
+        assert row["status"] == mark and not row["has_fulltext"] and row["can_fetch"]
+        assert not any(row["reading_stages"].values()) and row["block_count"] == 0
+    init_catalog.set_trashed(db, pid, True)
+    check(set())
+    assert client.post(f"{api}/{pid}/status", json={"status": "unread"}).status_code == 409
+    init_catalog.set_trashed(db, pid, False)
+    assert check({pid})[0]["status"] == "deep_read"
+    upload_and_prepare(client, pdf("arXiv:2401.99991 [cs.LG] New text and its provenance."))
+    before = client.get(f"{api}/{pid}").json()
+    assert check({pid})[0]["has_fulltext"]
+    init_catalog.set_paper_status(db, pid, "unread")
+    check(set())
+    assert client.get(f"{api}/{pid}").json()["blocks"] == before["blocks"]
+    init_catalog.set_paper_status(db, pid, "to_read")
+    assert check({pid})[0]["block_count"] == len(before["blocks"]) > 0

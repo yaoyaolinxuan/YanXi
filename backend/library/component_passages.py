@@ -4,6 +4,8 @@ import hashlib
 import re
 import unicodedata
 
+from backend.shared.component_tags import ACTIVATION, REGULARIZATION
+
 
 SKIP_SECTION = re.compile(
     r"abstract|summary|related works?|"
@@ -49,6 +51,8 @@ OPERATION = re.compile(
 DESCRIPTIVE = re.compile(r"\b(?:for comparison|for visualization|denoted as|number of parameters)\b|"
                          r"\b(?:some|other|previous|recent|existing) (?:methods|approaches|studies|work)\b", re.I)
 TECHNIQUES = {
+    "激活函数": ACTIVATION,
+    "正则化": REGULARIZATION,
     "研究设计": r"case stud(?:y|ies)|controlled trial|research design|mixed[- ]methods?|案例研究|对照试验|混合研究|研究设计",
     "资料采集": r"(?:semi[- ]structured )?interviews?|survey|questionnaires?|sampling|fieldwork|档案搜集|问卷|(?:半结构化)?访谈|抽样|采样|田野调查",
     "分析方法": r"(?:thematic|comparative|content|statistical|regression) analysis|close reading|coding|主题分析|内容分析|回归分析|统计分析|文本细读|编码",

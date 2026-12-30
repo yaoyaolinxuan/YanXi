@@ -16,7 +16,9 @@ else:
 
 ROOT = Path(__file__).absolute().parents[2]
 DB = ROOT / "data" / "research.sqlite3"
-STATUSES = ("to_read", "skimmed", "deep_read", "reread")
+READ_STATUSES = ("skimmed", "deep_read")
+WORKBENCH_STATUSES = ("to_read", *READ_STATUSES)
+STATUSES = ("unread", *WORKBENCH_STATUSES)
 ARXIV_ID = re.compile(r"([0-9]{4}\.[0-9]{4,5}|[a-z][a-z0-9.-]*/[0-9]{7})(?:v[1-9][0-9]*)?", re.IGNORECASE)
 OPENREVIEW_ID = re.compile(r"[a-zA-Z0-9_-]+")
 PUBMED_ID = re.compile(r"pubmed:([1-9][0-9]{0,8})")
@@ -32,6 +34,12 @@ PAPER_SELECT = """
         AND o.openalex_id IN (p.openalex_id, 'https://openalex.org/' || p.openalex_id)
     LEFT JOIN paper_trash t ON t.paper_id=p.id
 """
+
+
+def in_workbench(paper):
+    """Membership is a personal choice, independent of PDF and model availability."""
+    return (not paper.get("is_trashed") and not paper.get("is_public")
+            and paper["status"] in WORKBENCH_STATUSES)
 
 
 class CatalogProblem(ValueError):
@@ -101,10 +109,69 @@ def _openalex_metadata(connection, seed, record):
         connection.execute("UPDATE papers SET doi=? WHERE id=? AND doi IS NULL", (work_doi, paper_id))
 
 
+def _migrate_reading_marks(connection, db_path, seeds):
+    """Upgrade the old status CHECK in the catalog's startup transaction.
+
+    Only implicit, metadata-only to_read rows were outside the old workbench.
+    Keep user marks, rowids, FK targets and the order of status history intact.
+    """
+    schema = connection.execute("SELECT sql FROM sqlite_master WHERE name='papers'").fetchone()[0]
+    if "reread" not in schema.lower():
+        return
+
+    if __package__:
+        from . import paper_store
+    else:
+        # Also support running this file directly to initialize a catalog.
+        import sys
+        sys.path.insert(0, str(ROOT))
+        from backend.library import paper_store
+
+    documents = {}
+    if connection.execute("SELECT 1 FROM sqlite_master WHERE name='paper_fulltext'").fetchone():
+        documents = dict(connection.execute("SELECT paper_id, document_id FROM paper_fulltext"))
+    history = {}
+    for pid, old, new in connection.execute(
+            "SELECT paper_id, old_status, new_status FROM paper_status_changes ORDER BY id"):
+        history[pid] = old if new == "reread" else new
+
+    # The public edition also accepts explicit reading plans in papers.csv.
+    # Seeded rows have no status history until the user edits them in the app.
+    planned = {seed["id"] for seed in seeds if seed["status"] == "to_read"}
+    migrated = []
+    for pid, mark in connection.execute("SELECT id, status FROM papers"):
+        if mark == "to_read" and pid not in history and pid not in planned:
+            if not paper_store.published_document(db_path, pid, documents.get(pid)):
+                mark = "unread"
+        elif mark == "reread":
+            # Preserve an explicit earlier reading level. A legacy reminder
+            # alone is not proof that the user finished a deep read.
+            prior = history.get(pid)
+            mark = prior if prior in WORKBENCH_STATUSES else "to_read"
+            connection.execute("""INSERT INTO paper_status_changes (paper_id, old_status, new_status)
+                                  VALUES (?, 'reread', ?)""", (pid, mark))
+        migrated.append((mark, pid))
+
+    # ALTER rather than dropping the parent table: cascading FKs stay enabled.
+    connection.execute("""ALTER TABLE papers ADD COLUMN next_status TEXT NOT NULL DEFAULT 'unread'
+                          CHECK (next_status IN ('unread','to_read','skimmed','deep_read'))""")
+    connection.executemany("UPDATE papers SET next_status=? WHERE id=?", migrated)
+    connection.execute("ALTER TABLE papers DROP COLUMN status")
+    connection.execute("ALTER TABLE papers RENAME COLUMN next_status TO status")
+    if connection.execute("PRAGMA foreign_key_check").fetchone():
+        raise sqlite3.IntegrityError("论文库关联记录异常，已取消阅读状态升级。")
+
+
 def init_catalog(db_path=DB):
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     works = load_cache()
+    seeds = []
+    for row in read_catalog_rows(SEED_CSV):
+        try:
+            seeds.append(_seed_metadata(row))
+        except ValueError as error:
+            raise ValueError(f"{SEED_CSV.name} 第 {row['_line']} 行无效。{error}") from error
     with closing(_connect(db_path)) as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
         connection.execute("""
@@ -118,7 +185,7 @@ def init_catalog(db_path=DB):
                 doi TEXT,
                 openreview_forum TEXT,
                 openalex_id TEXT,
-                status TEXT NOT NULL CHECK (status IN ('to_read','skimmed','deep_read','reread')),
+                status TEXT NOT NULL DEFAULT 'unread' CHECK (status IN ('unread','to_read','skimmed','deep_read')),
                 is_classic INTEGER NOT NULL CHECK (is_classic IN (0,1))
             )
         """)
@@ -149,6 +216,9 @@ def init_catalog(db_path=DB):
                 changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        connection.execute("""CREATE INDEX IF NOT EXISTS paper_status_history
+                              ON paper_status_changes(paper_id, id)""")
+        _migrate_reading_marks(connection, db_path, seeds)
         # Membership is independent of the paper itself. Saved citations, crops
         # and the separate reading cache must still resolve while in the trash.
         connection.execute("""
@@ -166,11 +236,7 @@ def init_catalog(db_path=DB):
         """)
         # Keep a separate import history so deleted records stay deleted on restart.
         connection.execute("CREATE TABLE IF NOT EXISTS catalog_imports (id TEXT PRIMARY KEY)")
-        for row in read_catalog_rows(SEED_CSV):
-            try:
-                seed = _seed_metadata(row)
-            except ValueError as error:
-                raise ValueError(f"{SEED_CSV.name} 第 {row['_line']} 行无效。{error}") from error
+        for seed in seeds:
             new = connection.execute("INSERT OR IGNORE INTO catalog_imports(id) VALUES (?)", (seed["id"],))
             if new.rowcount:
                 connection.execute("""
@@ -303,26 +369,55 @@ def set_trashed(db_path, paper_id, trashed):
     """Move a paper in or out of the trash without changing its reading status."""
     with closing(_connect(db_path)) as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
-        _get_paper(connection, paper_id)
+        paper = _get_paper(connection, paper_id)
         if trashed:
-            connection.execute("INSERT INTO paper_trash (paper_id) VALUES (?) ON CONFLICT DO NOTHING", (paper_id,))
+            if not paper["is_trashed"]:
+                connection.execute("INSERT INTO paper_trash (paper_id) VALUES (?)", (paper_id,))
+                # An in-flight download may outlast both trash and restore.
+                # Advance its revision without changing the personal mark.
+                _log_mark(connection, paper_id, paper["status"], paper["status"])
         else:
             restore_membership(connection, paper_id)
     return {"id": paper_id, "is_trashed": trashed}
 
 
-def set_paper_status(db_path, paper_id, status):
+def status_revision(connection, paper_id):
+    return connection.execute("SELECT COALESCE(MAX(id), 0) FROM paper_status_changes WHERE paper_id=?",
+                              (paper_id,)).fetchone()[0]
+
+
+def _log_mark(connection, paper_id, old, new):
+    connection.execute("""INSERT INTO paper_status_changes (paper_id, old_status, new_status)
+                          VALUES (?, ?, ?)""", (paper_id, old, new))
+
+
+def _change_mark(connection, paper_id, status, *, expected=None, expected_revision=None):
+    paper = _get_paper(connection, paper_id)
+    if paper["is_trashed"]:
+        raise CatalogProblem(409, "in_trash", "论文已移入回收站，请先恢复。")
+    current = paper["status"]
+    if current == status or (expected is not None and expected != current):
+        return current
+    if expected_revision is not None and status_revision(connection, paper_id) > expected_revision:
+        return current
+    connection.execute("UPDATE papers SET status=? WHERE id=?", (status, paper_id))
+    _log_mark(connection, paper_id, current, status)
+    return status
+
+
+def join_workbench(connection, paper_id, *, expected_revision=None):
+    """Only promote unread entries, in the same transaction as PDF publication."""
+    return _change_mark(connection, paper_id, "to_read", expected="unread", expected_revision=expected_revision)
+
+
+def set_paper_status(db_path, paper_id, status, *, expected=None):
     _validate_status(status)
+    if expected is not None:
+        _validate_status(expected)
     with closing(_connect(db_path)) as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
-        current = _get_paper(connection, paper_id)["status"]
-        if current != status:
-            connection.execute("UPDATE papers SET status=? WHERE id=?", (status, paper_id))
-            connection.execute("""
-                INSERT INTO paper_status_changes (paper_id, old_status, new_status)
-                VALUES (?, ?, ?)
-            """, (paper_id, current, status))
-    return {"id": paper_id, "status": status}
+        saved = _change_mark(connection, paper_id, status, expected=expected)
+    return {"id": paper_id, "status": saved}
 
 
 def _normalize_arxiv(value):
@@ -383,7 +478,10 @@ def _seed_metadata(row):
     title = row.get("title")
     if not title:
         raise ValueError("title 不能为空。")
-    status = row.get("status") or "to_read"
+    status = row.get("status") or "unread"
+    # Existing CSV files may still contain the old reminder-only value.
+    if status == "reread":
+        status = "to_read"
     _validate_status(status)
     classic = (row.get("is_classic") or "false").casefold()
     if classic not in ("true", "false", "0", "1"):
@@ -466,7 +564,7 @@ def upsert_paper(db_path, payload):
             metadata["openreview_forum"] = paper_id.split(":", 1)[1]
         if paper_id.startswith("doi:"):
             metadata["doi"] = paper_id[4:]
-        values = dict(metadata, id=paper_id, arxiv_id=arxiv_id, status="to_read")
+        values = dict(metadata, id=paper_id, arxiv_id=arxiv_id, status="unread")
         values.setdefault("is_classic", False)
         fields = ", ".join(values)
         placeholders = ", ".join("?" for _ in values)

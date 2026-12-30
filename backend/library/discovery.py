@@ -126,7 +126,7 @@ def _metadata(record):
         pid, arxiv = init_catalog._paper_identity(record)
     if pid.startswith("openreview:"):
         data["openreview_forum"] = pid.split(":", 1)[1]
-    return dict(data, id=pid, arxiv_id=arxiv, status="to_read")
+    return dict(data, id=pid, arxiv_id=arxiv, status="unread")
 
 
 def _save_work(conn, paper, record):
@@ -188,15 +188,16 @@ def identify_results(conn, items):
     edits = {}
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bibliography'").fetchone():
         edits = {r[0]:publication._object(r[1]) for r in conn.execute("SELECT source_id,corrections FROM bibliography")}
-    index, trash = defaultdict(set), set()
+    index, trash, states = defaultdict(set), set(), {}
     for row in conn.execute("""
-        SELECT p.id,p.arxiv_id,COALESCE(NULLIF(p.doi,''),o.doi) AS doi,t.trashed_at
+        SELECT p.id,p.arxiv_id,p.status,COALESCE(NULLIF(p.doi,''),o.doi) AS doi,t.trashed_at
         FROM papers p LEFT JOIN paper_trash t ON t.paper_id=p.id
         LEFT JOIN paper_openalex o ON p.id=o.paper_id AND o.matches_catalog=1
           AND o.openalex_id IN (p.openalex_id,'https://openalex.org/'||p.openalex_id)
     """):
         pid = row["id"]
         paper = dict(row)
+        states[pid] = row["status"]
         for name in ("doi","arxiv_id"):
             if name in edits.get(pid,{}):
                 paper[name] = edits[pid][name] if isinstance(edits[pid][name],str) else None
@@ -210,7 +211,7 @@ def identify_results(conn, items):
             if key[0] != "title":
                 matches.update(index.get(key,()))
         pid = next(iter(matches)) if len(matches) == 1 else None
-        item.update(ambiguous=len(matches)>1, personal_id=pid, in_trash=pid in trash)
+        item.update(ambiguous=len(matches)>1, personal_id=pid, in_trash=pid in trash, status=states.get(pid))
 
 
 def matching_id(conn, record, *, match_title):
@@ -357,7 +358,7 @@ def catalog_rows(db, conn, tables, include_public=False, *, include_fulltext=Fal
     return papers
 
 
-def list_all(db, *, status=None, is_classic=None, query=None):
+def list_all(db, *, status=None, is_classic=None, query=None, include_public=True):
     if status is not None:
         init_catalog._validate_status(status)
     if is_classic is not None and not isinstance(is_classic, bool):
@@ -365,7 +366,7 @@ def list_all(db, *, status=None, is_classic=None, query=None):
     with closing(init_catalog._connect(db)) as conn:
         conn.execute("BEGIN")
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        papers = catalog_rows(db, conn, tables, include_public=True)
+        papers = catalog_rows(db, conn, tables, include_public=include_public)
     needle = (query or "").strip().casefold()
     rows = []
     for p in papers.values():
